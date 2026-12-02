@@ -4,6 +4,7 @@
 import "./env.js";
 import fs from "node:fs";
 import path from "node:path";
+import compression from "compression";
 import express, { type NextFunction, type Request, type Response } from "express";
 import session from "express-session";
 import {
@@ -48,6 +49,7 @@ import {
   getUniversityDetail,
   initStore,
   loadStructured,
+  parseNaturalMatchQuery,
   queryPrograms,
   queryUniversities,
   rankedRecommendations,
@@ -99,6 +101,7 @@ const apiRateLimiter = new SlidingFixedWindowLimiter({
 const app = express();
 app.disable("x-powered-by");
 app.set("trust proxy", 1);
+app.use(compression());
 app.set("view engine", "ejs");
 app.set("views", path.join(ROOT, "views"));
 
@@ -201,7 +204,9 @@ app.use((req, res, next) => {
   res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
   res.setHeader(
     "Permissions-Policy",
-    "camera=(), microphone=(), geolocation=()",
+    req.path === "/demo"
+      ? "camera=(), microphone=(self), display-capture=(self), geolocation=()"
+      : "camera=(), microphone=(), geolocation=()",
   );
   const sensitivePaths = new Set([
     "/login",
@@ -230,7 +235,26 @@ app.use((req, res, next) => {
 app.use(verifySameOriginMiddleware);
 
 // Static assets mounted at /static to match original templates and scripts
-app.use("/static", express.static(path.join(ROOT, "public", "static")));
+app.use(
+  "/static/fonts",
+  express.static(path.join(ROOT, "public", "static", "fonts"), {
+    maxAge: "7d",
+    immutable: true,
+  }),
+);
+app.use(
+  "/static/logos",
+  express.static(path.join(ROOT, "public", "static", "logos"), {
+    maxAge: "1d",
+  }),
+);
+app.use(
+  "/static",
+  express.static(path.join(ROOT, "public", "static"), {
+    etag: true,
+    maxAge: "5m",
+  }),
+);
 
 // Load current user & template helpers
 app.use((req, res, next) => {
@@ -285,8 +309,17 @@ app.get("/", (_req, res) => {
   res.render("landing");
 });
 
-app.get("/explore", (_req, res) => {
-  res.render("index", { initialView: "" });
+app.get("/explore", (req, res) => {
+  const isDemoEmbed = req.query.embed === "demo";
+  const initialBootstrapJson = JSON.stringify({
+    stats: datasetStats(),
+    schools: queryUniversities("", "", "", "featured"),
+  });
+  res.render("index", {
+    initialView: "",
+    isDemoEmbed,
+    initialBootstrapJson,
+  });
 });
 
 app.get("/cloud-profile", (_req, res) => {
@@ -295,6 +328,10 @@ app.get("/cloud-profile", (_req, res) => {
     error: null,
     flashes: [],
   });
+});
+
+app.get("/demo", (_req, res) => {
+  res.render("demo");
 });
 
 // JSON API routes (rate-limited)
@@ -415,6 +452,30 @@ app.get("/api/recommendations", (req, res, next) => {
     }
     const result = rankedRecommendations(prefs, weights, limit);
     res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.get("/api/nlp/parse-match", (req, res, next) => {
+  try {
+    const q = textQuery(req, "q") || textQuery(req, "query");
+    res.json(parseNaturalMatchQuery(q));
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post("/api/nlp/parse-match", (req, res, next) => {
+  try {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const raw =
+      typeof body.query === "string"
+        ? body.query
+        : typeof body.q === "string"
+          ? body.q
+          : "";
+    res.json(parseNaturalMatchQuery(raw));
   } catch (err) {
     next(err);
   }

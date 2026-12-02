@@ -33,6 +33,7 @@ import {
   catalogRecordToExplorerDetail,
   loadPublishedCatalogUniversities,
   mergeLiveAndBaselineCatalog,
+  parseLiveCatalogMatchQuery,
   queryLiveCatalogPrograms,
   queryLiveCatalogUniversities,
   scoreLiveCatalogRecommendations,
@@ -581,6 +582,7 @@ declare global {
       queryUniversities: typeof queryLiveCatalogUniversities;
       queryPrograms: typeof queryLiveCatalogPrograms;
       scoreRecommendations: typeof scoreLiveCatalogRecommendations;
+      parseMatchQuery: typeof parseLiveCatalogMatchQuery;
     };
   }
 }
@@ -617,6 +619,7 @@ async function hydratePublishedCatalog(): Promise<void> {
       queryUniversities: queryLiveCatalogUniversities,
       queryPrograms: queryLiveCatalogPrograms,
       scoreRecommendations: scoreLiveCatalogRecommendations,
+      parseMatchQuery: parseLiveCatalogMatchQuery,
     };
     window.dispatchEvent(
       new CustomEvent("unimatch:catalog-updated", {

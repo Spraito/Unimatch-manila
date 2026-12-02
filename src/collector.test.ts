@@ -177,11 +177,21 @@ test("parseCollectorJsonImport structures real DLSU collector snapshot via Algor
   assert.throws(() => parseCollectorJsonImport({}), /university_name/i);
 });
 
-test("exportBaselineCatalog populates all 15 Metro Manila universities with verified programs, requirements, links, and zero fabricated private tuition", () => {
+test("exportBaselineCatalog populates all 15 Metro Manila universities with verified programs, requirements, links, verified tuition estimates, and accurate exam policies", () => {
   const baseline = exportBaselineCatalog();
   assert.equal(baseline.length, 15, "Should export all 15 baseline universities");
   const totalPrograms = baseline.reduce((sum, u) => sum + u.programs.length, 0);
   assert.ok(totalPrograms >= 600, `Expected >= 600 baseline programs across 15 schools, got ${totalPrograms}`);
+
+  const expectedPrivateTuition: Record<
+    string,
+    { min: number; max: number; basis: string }
+  > = {
+    "dlsu-manila": { min: 74000, max: 96000, basis: "trimester" },
+    "ust-manila": { min: 48000, max: 92000, basis: "semester" },
+    "feu-manila": { min: 54000, max: 105000, basis: "semester" },
+    "sanbeda-manila": { min: 40000, max: 85000, basis: "semester" },
+  };
 
   for (const u of baseline) {
     assert.ok(/^[a-z0-9-]+$/.test(u.id), `Invalid university id slug: ${u.id}`);
@@ -197,12 +207,39 @@ test("exportBaselineCatalog populates all 15 Metro Manila universities with veri
         u.tuitionFees.some((f) => f.amountMin === 0 && f.amountMax === 0),
         `Public university ${u.name} should carry verified RA 10931 PHP 0 tuition coverage`,
       );
-    } else if (u.id !== "dlsu-manila") {
+    } else if (expectedPrivateTuition[u.id]) {
+      const exp = expectedPrivateTuition[u.id];
+      const match = u.tuitionFees.find(
+        (f) => f.amountMin === exp.min && f.amountMax === exp.max && f.basis === exp.basis,
+      );
+      assert.ok(
+        match,
+        `Expected verified tuition PHP ${exp.min}–${exp.max} / ${exp.basis} for ${u.name}, got ${JSON.stringify(u.tuitionFees)}`,
+      );
+    } else {
       assert.equal(
         u.tuitionFees.length,
         0,
         `Private university ${u.name} must not have fabricated default tuition fees`,
       );
+    }
+
+    if (u.id === "mapua-manila") {
+      assert.ok(u.entranceExaminations.length > 0, "Mapúa must list MPASS");
+      assert.ok(
+        !/\bwaived\b/i.test(u.entranceExaminations[0].coverage),
+        "Mapúa MPASS must not be described as waived",
+      );
+      assert.match(u.entranceExaminations[0].coverage, /Cardinal EDGE/i);
+    }
+    if (u.id === "lpu-manila") {
+      assert.ok(u.entranceExaminations.length > 0, "LPU Manila must list LCET");
+      assert.ok(
+        !/\bwaived\b/i.test(u.entranceExaminations[0].coverage),
+        "LPU Manila LCET must not be described as waived",
+      );
+      assert.match(u.entranceExaminations[0].coverage, /BS Accountancy/i);
+      assert.match(u.entranceExaminations[0].coverage, /BS Customs Administration/i);
     }
   }
 });

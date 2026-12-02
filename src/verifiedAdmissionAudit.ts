@@ -113,7 +113,7 @@ export const UNIVERSITY_ADMISSION_AUDIT_META: Record<
     official_portal_url: "https://apply.lpu.edu.ph/",
     last_verified_date: AUDIT_VERIFIED_DATE,
     status_note:
-      "LPU Manila online application portal accepts AY 2027–2028 intakes on a rolling basis (LCET waived except for BS Accountancy and BS Customs Administration); fixed deadlines are Not Yet Announced.",
+      "LPU Manila online application portal accepts AY 2027–2028 intakes on a rolling basis (LCET is required for BS Accountancy and BS Customs Administration; applicants for other programs should verify current LCET requirements on manila.lpu.edu.ph/admissions/); fixed deadlines are Not Yet Announced.",
   },
   "feu-manila": {
     university_id: "feu-manila",
@@ -682,7 +682,7 @@ export const VERIFIED_AUDIT_EVENTS_AY_2027_2028: readonly AuditedAdmissionEventS
       venue: "Online via LPU Application Portal (apply.lpu.edu.ph)",
       official_source_url: "https://apply.lpu.edu.ph/",
       description:
-        "Current Status: Open (Rolling). LPU's official application portal accepts AY 2027–2028 intakes (LCET is waived for all programs except BS Accountancy and BS Customs Administration). Fixed cutoff and exam dates are Not Yet Announced.",
+        "Current Status: Open (Rolling). LPU's official application portal accepts AY 2027–2028 intakes. LCET is required for BS Accountancy (BSA) and BS Customs Administration (BSCA); applicants for other programs should verify current LCET requirements directly on https://manila.lpu.edu.ph/admissions/. Fixed cutoff and exam dates are Not Yet Announced.",
       verification_status: "tba",
       last_updated_at: AUDIT_VERIFIED_ISO,
     },

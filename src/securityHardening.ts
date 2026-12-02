@@ -233,6 +233,7 @@ export function buildCspHeader(firebaseAuthDomain?: string): string {
     "script-src 'self' https://apis.google.com",
     "style-src 'self'",
     "img-src 'self' data: https://lh3.googleusercontent.com",
+    "media-src 'self' blob:",
     "font-src 'self'",
     "connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com wss://*.firestore.googleapis.com",
     `frame-src ${authFrameHosts.join(" ")}`,

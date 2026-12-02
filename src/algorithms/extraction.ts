@@ -113,7 +113,8 @@ const NUMBERED_REQUIREMENT_SPLIT = /(?:^|\s)\d{1,2}[.)]\s+/;
 const FEE_BASIS_PATTERNS: Array<[string, RegExp]> = [
   ["semester", /per\s+sem(?:ester)?|\/\s*sem(?:ester)?|each\s+sem(?:ester)?/i],
   ["trimester", /per\s+trimester|\/\s*trimester|per\s+term|\/\s*term/i],
-  ["quarter", /per\s+quarter|\/\s*quarter/i],
+  ["quarterm", /per\s+quarterm|\/\s*quarterm|quarterm\s+calendar/i],
+  ["quarter", /per\s+quarter\b|\/\s*quarter\b/i],
   ["unit", /per\s+unit|\/\s*unit/i],
   ["year", /per\s+(?:academic\s+)?year|annual|\/\s*year/i],
 ];
@@ -376,17 +377,24 @@ function examName(text: string): string | null {
   return name;
 }
 
+const EXPLICIT_FEE_BASES = new Set([
+  "semester",
+  "trimester",
+  "quarterm",
+  "quarter",
+  "unit",
+  "year",
+]);
+
 function feeBasis(text: string, fallback?: unknown): string {
+  const normalizedFallback =
+    typeof fallback === "string" ? fallback.trim().toLowerCase() : "";
   const bases = FEE_BASIS_PATTERNS.filter(([, re]) => re.test(text || "")).map(
     ([name]) => name,
   );
   if (bases.length === 1) return bases[0];
-  if (bases.length > 1) return "unspecified";
-  if (
-    typeof fallback === "string" &&
-    ["semester", "trimester", "quarter", "unit", "year"].includes(fallback)
-  ) {
-    return fallback;
+  if (EXPLICIT_FEE_BASES.has(normalizedFallback)) {
+    return normalizedFallback;
   }
   return "unspecified";
 }

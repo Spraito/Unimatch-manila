@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "tsx watch src/server.ts",
-    "build": "tsc && esbuild client/firebaseClient.ts --bundle --format=esm --target=es2022 --outfile=public/static/firebase-client.js",
+    "build": "tsc && esbuild client/firebaseClient.ts --bundle --minify --format=esm --target=es2022 --outfile=public/static/firebase-client.js",
     "lint": "tsc --noEmit && tsc -p tsconfig.client.json --noEmit && eslint firestore.rules",
     "start": "node dist/server.js"
   },
@@ -16,12 +16,14 @@
     "@neon/config": "^1.14.6",
     "@neon/env": "^2.1.9",
     "@types/bcryptjs": "^2.4.6",
+    "@types/compression": "^1.8.1",
     "@types/express": "^5.0.6",
     "@types/express-session": "^1.19.0",
     "@types/node": "^26.6.6",
     "@types/pg": "^8.23.1",
     "bcryptjs": "^3.0.3",
     "cheerio": "^1.2.0",
+    "compression": "^1.8.2",
     "dotenv": "^18.0.10",
     "ejs": "^7.0.2",
     "esbuild": "^0.28.2",

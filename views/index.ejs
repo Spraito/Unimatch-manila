@@ -19,7 +19,9 @@
     <link rel="stylesheet" href="/static/theme-dark.css" />
     <script src="/static/theme.js"></script>
     <script type="module" src="/static/app.js"></script>
+    <% if (typeof isDemoEmbed === 'undefined' || !isDemoEmbed) { %>
     <script type="module" src="/static/firebase-client.js"></script>
+    <% } %>
   </head>
   <body
     data-account="<%= currentUser ? currentUser.id : 'guest' %>"
@@ -273,5 +275,8 @@
       <div id="detail-body"></div>
     </dialog>
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
+    <% if (typeof initialBootstrapJson !== 'undefined' && initialBootstrapJson) { %>
+    <textarea id="unimatch-bootstrap" hidden aria-hidden="true"><%= initialBootstrapJson %></textarea>
+    <% } %>
   </body>
 </html>

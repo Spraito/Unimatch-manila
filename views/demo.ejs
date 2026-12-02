@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#173e35" />
+    <meta
+      name="description"
+      content="Interactive auto-playing presentation demo and video recorder showcasing UniMatch PH's offline classical NLP Match Assistant and core algorithms."
+    />
+    <title>UniMatch PH — Defense Demo Studio</title>
+    <link rel="icon" href="/static/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/static/style.css" />
+    <link rel="stylesheet" href="/static/theme-dark.css" />
+    <link rel="stylesheet" href="/static/demo.css" />
+    <script src="/static/theme.js"></script>
+    <script type="module" src="/static/demo.js"></script>
+  </head>
+  <body class="demo-body">
+    <a class="skip-link" href="#demo-stage">Skip to presentation stage</a>
+    <%- include('_icons') %>
+
+    <header class="demo-topbar" id="demo-topbar">
+      <a class="demo-brand" href="/explore" aria-label="Back to UniMatch PH">
+        UniMatch<span class="brand-ph">PH</span>
+      </a>
+
+      <nav class="demo-nav" aria-label="Demo tools">
+        <a class="demo-nav-link" href="/explore">Explore app</a>
+        <button type="button" class="demo-nav-link" id="btn-copy-script">
+          Copy script
+        </button>
+        <button type="button" class="demo-nav-link" id="btn-clean-stage">
+          Clean stage
+        </button>
+        <button type="button" class="demo-nav-link" id="btn-theme-toggle-demo" data-theme-toggle aria-label="Toggle color theme">
+          Theme
+        </button>
+      </nav>
+
+      <div class="demo-topbar-cta">
+        <button type="button" class="demo-record-btn" id="btn-record">
+          <span class="rec-live-dot" id="rec-live-dot" hidden aria-hidden="true"></span>
+          <span id="btn-record-label">Record video</span>
+        </button>
+      </div>
+    </header>
+
+    <button
+      type="button"
+      class="clean-exit-btn"
+      id="btn-exit-clean"
+      hidden
+    >
+      Exit clean stage (Esc)
+    </button>
+
+    <main class="demo-workspace" id="demo-workspace">
+      <section class="demo-stage-column" aria-label="Presentation stage">
+        <div class="demo-stage-shell">
+          <div class="live-stage-bar" id="live-stage-bar" hidden>
+            <div class="live-stage-info">
+              <span class="live-stage-kicker">Real UniMatch PH</span>
+              <span class="live-stage-sep" aria-hidden="true">·</span>
+              <strong class="live-stage-title" id="live-stage-label">Live demo</strong>
+            </div>
+            <div class="live-stage-actions">
+              <button type="button" class="live-stage-btn" id="btn-live-sample">
+                Use sample
+              </button>
+              <button type="button" class="live-stage-btn" id="btn-live-clear">
+                Clear form
+              </button>
+              <button
+                type="button"
+                class="live-stage-btn"
+                id="btn-live-toggle-code"
+                hidden
+              >
+                Show guard code
+              </button>
+              <button
+                type="button"
+                class="live-stage-btn"
+                id="btn-live-back-closing"
+                hidden
+              >
+                Back to closing
+              </button>
+              <button
+                type="button"
+                class="live-stage-btn live-stage-btn-primary"
+                id="btn-live-next"
+              >
+                Next scene
+              </button>
+            </div>
+          </div>
+
+          <iframe
+            id="demo-live-frame"
+            class="demo-live-frame"
+            src="/explore?view=recommend&nlp=1&embed=demo"
+            title="Live UniMatch PH Find My Match"
+            hidden
+          ></iframe>
+
+          <div
+            class="demo-stage"
+            id="demo-stage"
+            tabindex="-1"
+            aria-live="polite"
+          >
+            <div class="stage-loading">Preparing live UniMatch PH data…</div>
+          </div>
+
+          <progress
+            class="stage-progress-bar"
+            id="stage-progress-fill"
+            max="100"
+            value="0"
+            aria-label="Walkthrough progress"
+          ></progress>
+        </div>
+
+        <div class="demo-dock" id="demo-dock" aria-label="Playback controls">
+          <div class="dock-group">
+            <button
+              type="button"
+              class="dock-btn"
+              id="btn-prev"
+              aria-label="Previous scene"
+            >
+              Prev
+            </button>
+            <button
+              type="button"
+              class="dock-btn dock-btn-primary"
+              id="btn-play"
+              aria-label="Play or pause walkthrough"
+            >
+              Play walkthrough
+            </button>
+            <button
+              type="button"
+              class="dock-btn"
+              id="btn-next"
+              aria-label="Next scene"
+            >
+              Next
+            </button>
+            <button
+              type="button"
+              class="dock-btn"
+              id="btn-restart"
+              aria-label="Restart walkthrough"
+            >
+              Restart
+            </button>
+            <span class="dock-live-status" id="dock-live-status" hidden></span>
+          </div>
+
+          <div class="dock-meta">
+            <span class="dock-timer" id="dock-timer">00:00 / 03:55</span>
+            <span class="dock-sep" aria-hidden="true">·</span>
+            <label class="dock-speed">
+              <span>Speed</span>
+              <select id="select-speed" aria-label="Playback speed">
+                <option value="0.75">0.75x</option>
+                <option value="1" selected>1.0x</option>
+                <option value="1.25">1.25x</option>
+              </select>
+            </label>
+            <span class="dock-sep" aria-hidden="true">·</span>
+            <label class="dock-mic-toggle">
+              <input type="checkbox" id="chk-mic" checked />
+              <span>Record mic voiceover</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="recorder-notice" id="recorder-notice" hidden role="status"></div>
+      </section>
+
+      <aside
+        class="demo-teleprompter"
+        id="demo-teleprompter"
+        aria-label="Voiceover teleprompter and scene index"
+      >
+        <section class="recorded-output" id="recorded-output" hidden aria-label="Recorded video preview">
+          <div class="recorded-output-head">
+            <h2>Recorded video ready</h2>
+            <button type="button" class="text-action-btn" id="btn-discard-recording">
+              Discard
+            </button>
+          </div>
+          <video id="recorded-preview" class="recorded-video" controls playsinline></video>
+          <a
+            id="btn-download-video"
+            class="dock-btn dock-btn-primary download-video-link"
+            download="unimatch-ph-nlp-demo.webm"
+          >
+            Download video (.webm)
+          </a>
+        </section>
+
+        <section class="teleprompter-card" aria-labelledby="tp-scene-title">
+          <div class="tp-meta-line" id="tp-meta-line">
+            <span>Scene 1 of 9</span>
+            <span aria-hidden="true">·</span>
+            <span>20s</span>
+          </div>
+          <h1 class="tp-title" id="tp-scene-title">Loading scene…</h1>
+          <div class="tp-cue" id="tp-cue"></div>
+          <div class="tp-script" id="tp-script"></div>
+        </section>
+
+        <section class="scene-index" aria-label="Walkthrough scenes">
+          <h2 class="scene-index-heading">Walkthrough timeline</h2>
+          <ol class="scene-list" id="scene-list"></ol>
+        </section>
+
+        <p class="shortcut-hint">
+          Shortcuts: Space play/pause · Left/Right step scenes · C clean stage · R restart
+        </p>
+      </aside>
+    </main>
+
+    <div class="toast" id="demo-toast" role="status" aria-live="polite"></div>
+  </body>
+</html>

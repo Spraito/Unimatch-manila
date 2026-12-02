@@ -16,7 +16,11 @@ import {
   applyUniversityHardFilters,
   parseSectorFilter,
 } from "./algorithms/universityFilter.js";
-import { recommend, type CandidateInput } from "./algorithms/matching.js";
+import {
+  convertToAnnualPhp,
+  recommend,
+  type CandidateInput,
+} from "./algorithms/matching.js";
 import {
   getUniversityDetail,
   initStore,
@@ -392,7 +396,7 @@ describe("3. Recommendation Scoring Accuracy, DLSU BSIT Fix & Missing Data Handl
     assert.equal(dlsuCbl.score, 100, `Expected DLSU BSIT (CBL) to score 100, got ${dlsuCbl.score}`);
     assert.equal(dlsuCbl.search_match?.category, "Exact Match");
 
-    // Scenario B: program + Private + Budget (missing private tuition MUST NOT penalize DLSU!)
+    // Scenario B: program + Private + Budget (unpublished private tuition MUST NOT penalize UE!)
     const resB = rankedRecommendations(
       {
         program: "Bachelor of Science in Information Technology",
@@ -403,23 +407,104 @@ describe("3. Recommendation Scoring Accuracy, DLSU BSIT Fix & Missing Data Handl
       null,
       30,
     );
-    const dlsuExactB = resB.items.find(
+    const ueExactB = resB.items.find(
+      (i) =>
+        i.university_id === "ue-manila" &&
+        i.program_name === "Bachelor of Science in Information Technology",
+    );
+    assert.ok(ueExactB, "Expected UE Manila exact BSIT program");
+    assert.equal(
+      ueExactB.score,
+      100,
+      "Unavailable private tuition must NOT be penalized as 0% mismatch",
+    );
+    const ueBudgetExp = ueExactB.explanations.find((e) => e.criterion === "budget");
+    assert.ok(ueBudgetExp, "Expected transparent budget explanation");
+    assert.equal(ueBudgetExp.status, "unavailable");
+    assert.equal(ueBudgetExp.status_label, "Information Unavailable");
+    assert.equal(ueBudgetExp.points, null);
+    assert.equal(ueBudgetExp.effective_weight, 0);
+
+    // Scenario C: DLSU trimester tuition (74k-96k/trimester = 222k-288k/year) vs budget basis switching
+    // At PHP 80,000 / semester (= PHP 160,000/year), DLSU exceeds budget (points = 0)
+    const dlsuSem = resB.items.find(
       (i) =>
         i.university_id === "dlsu-manila" &&
         i.program_name === "Bachelor of Science in Information Technology",
     );
-    assert.ok(dlsuExactB);
-    assert.equal(
-      dlsuExactB.score,
-      100,
-      "Unavailable private tuition must NOT be penalized as 0% mismatch",
+    assert.ok(dlsuSem, "Expected DLSU BSIT in semester budget recommendations");
+    const dlsuSemBudget = dlsuSem.explanations.find((e) => e.criterion === "budget");
+    assert.ok(dlsuSemBudget);
+    assert.equal(dlsuSemBudget.status, "not_matched");
+    assert.match(dlsuSemBudget.reason, /trimester/i);
+    assert.match(dlsuSemBudget.reason, /annualized/i);
+
+    // At PHP 80,000 / trimester (= PHP 240,000/year), DLSU's lower estimate (74k/trimester) fits (points = 0.8)
+    const resTri = rankedRecommendations(
+      {
+        program: "Bachelor of Science in Information Technology",
+        sector: "Private",
+        budget: 80000,
+        budget_basis: "trimester",
+      },
+      null,
+      30,
     );
-    const budgetExp = dlsuExactB.explanations.find((e) => e.criterion === "budget");
-    assert.ok(budgetExp, "Expected transparent budget explanation");
-    assert.equal(budgetExp.status, "unavailable");
-    assert.equal(budgetExp.status_label, "Information Unavailable");
-    assert.equal(budgetExp.points, null);
-    assert.equal(budgetExp.effective_weight, 0);
+    assert.equal(resTri.applied_filters.budget_basis, "trimester");
+    const dlsuTri = resTri.items.find(
+      (i) =>
+        i.university_id === "dlsu-manila" &&
+        i.program_name === "Bachelor of Science in Information Technology",
+    );
+    assert.ok(dlsuTri);
+    const dlsuTriBudget = dlsuTri.explanations.find((e) => e.criterion === "budget");
+    assert.ok(dlsuTriBudget);
+    assert.equal(dlsuTriBudget.status, "partial");
+    assert.equal(dlsuTriBudget.points, 0.8);
+    assert.ok(
+      dlsuTri.score > dlsuSem.score,
+      `Switching budget from 80k/semester to 80k/trimester must raise DLSU score (${dlsuTri.score} > ${dlsuSem.score})`,
+    );
+
+    // Scenario D: Quarterm (*4) annual conversion support for Mapúa's 4-term calendar
+    assert.equal(convertToAnnualPhp(50000, "semester"), 100000);
+    assert.equal(convertToAnnualPhp(50000, "trimester"), 150000);
+    assert.equal(convertToAnnualPhp(50000, "quarterm"), 200000);
+    assert.equal(convertToAnnualPhp(200000, "year"), 200000);
+    const quartermRec = recommend(
+      [
+        {
+          university_id: "mapua-manila",
+          university_name: "Mapúa University",
+          short_name: "Mapúa",
+          campus_location: "Intramuros, Manila",
+          city: "Manila",
+          sector: "Private",
+          program_count: 1,
+          program_id: "p1",
+          program_name: "Bachelor of Science in Computer Science",
+          topic: "Computing",
+          fees: [
+            {
+              amount_min: 45000,
+              amount_max: 55000,
+              basis: "quarterm",
+              raw_text: "PHP 45,000–55,000 per quarterm",
+            },
+          ],
+        },
+      ],
+      { program: "Computer Science", budget: 115000, budget_basis: "semester" },
+    );
+    assert.equal(quartermRec.applied_filters.budget_basis, "semester");
+    const mapuaBudget = quartermRec.items[0].explanations.find(
+      (e) => e.criterion === "budget",
+    );
+    assert.ok(mapuaBudget);
+    // 55k * 4 = 220k/year <= 115k * 2 = 230k/year -> full match
+    assert.equal(mapuaBudget.status, "matched");
+    assert.equal(mapuaBudget.points, 1);
+    assert.match(mapuaBudget.reason, /quarterm/i);
   });
 
   it("maintains exact mathematical consistency between weights, points, and final scores", () => {

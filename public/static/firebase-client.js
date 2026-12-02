@@ -34796,7 +34796,14 @@ function roundTo2(value, decimals) {
   const factor = 10 ** decimals;
   return Math.round(value * factor) / factor;
 }
-var VALID_BUDGET_BASES = /* @__PURE__ */ new Set(["semester", "trimester", "year", "unit"]);
+var VALID_BUDGET_BASES = /* @__PURE__ */ new Set([
+  "semester",
+  "trimester",
+  "quarterm",
+  "quarter",
+  "year",
+  "unit"
+]);
 function normalizeWeights(weights) {
   const merged = { ...DEFAULT_WEIGHTS };
   if (weights) {
@@ -35004,6 +35011,7 @@ function convertToAnnualPhp(amount, basis) {
   if (b2 === "year" || b2 === "annual") return amount;
   if (b2 === "semester" || b2 === "sem") return amount * 2;
   if (b2 === "trimester" || b2 === "term") return amount * 3;
+  if (b2 === "quarterm" || b2 === "quarter") return amount * 4;
   if (b2 === "unit") return amount * 36;
   return null;
 }
@@ -35029,39 +35037,45 @@ function budgetMatch(budget, basis, fees) {
       reason: "Official tuition rates are not published in our dataset; not penalized in your match score."
     };
   }
-  const budgetAnnual = convertToAnnualPhp(budget, basis);
+  const normalizedBasis = basis.trim().toLowerCase() || "semester";
+  const budgetAnnual = convertToAnnualPhp(budget, normalizedBasis);
   let bestPoints = -1;
   let bestReason = "";
   for (const fee of numericFees) {
     const minAmt = typeof fee.amount_min === "number" ? fee.amount_min : fee.amount_max ?? 0;
     const maxAmt = typeof fee.amount_max === "number" ? fee.amount_max : minAmt;
-    const feeBasis = (fee.basis || "semester").toLowerCase();
+    const rawFeeBasis = (fee.basis || "").trim().toLowerCase();
+    const feeBasis = rawFeeBasis && rawFeeBasis !== "unspecified" && rawFeeBasis !== "unspecified_or_mixed" ? rawFeeBasis : "semester";
     let compMin = minAmt;
     let compMax = maxAmt;
     let compBudget = budget;
-    if (feeBasis !== basis && budgetAnnual !== null) {
+    let convertedAnnual = false;
+    if (feeBasis !== normalizedBasis && budgetAnnual !== null) {
       const feeMinAnnual = convertToAnnualPhp(minAmt, feeBasis);
       const feeMaxAnnual = convertToAnnualPhp(maxAmt, feeBasis);
       if (feeMinAnnual !== null && feeMaxAnnual !== null) {
         compMin = feeMinAnnual;
         compMax = feeMaxAnnual;
         compBudget = budgetAnnual;
+        convertedAnnual = true;
       }
     }
+    const rangeLabel = minAmt === maxAmt ? `PHP ${minAmt.toLocaleString("en-PH")} / ${feeBasis}` : `PHP ${minAmt.toLocaleString("en-PH")}\u2013${maxAmt.toLocaleString("en-PH")} / ${feeBasis}`;
+    const annualNote = convertedAnnual ? ` (annualized: PHP ${compMin.toLocaleString("en-PH")}${compMax !== compMin ? `\u2013${compMax.toLocaleString("en-PH")}` : ""}/year vs. your PHP ${compBudget.toLocaleString("en-PH")}/year from PHP ${budget.toLocaleString("en-PH")} / ${normalizedBasis})` : "";
     let pts = 0;
     let reason = "";
     if (compMax <= compBudget) {
       pts = 1;
-      reason = `Published tuition (PHP ${minAmt.toLocaleString("en-PH")}\u2013${maxAmt.toLocaleString("en-PH")} / ${feeBasis}) fits within your budget.`;
+      reason = `Published tuition (${rangeLabel}) fits within your PHP ${budget.toLocaleString("en-PH")} / ${normalizedBasis} budget${annualNote}.`;
     } else if (compMin <= compBudget) {
       pts = 0.8;
-      reason = `Lower tuition estimate (PHP ${minAmt.toLocaleString("en-PH")} / ${feeBasis}) fits within your budget; upper range may exceed it.`;
+      reason = `Lower tuition estimate (${rangeLabel}) fits within your budget, though the upper range may exceed it${annualNote}.`;
     } else if (compBudget > 0 && compMin <= compBudget * 1.2) {
       pts = 0.5;
-      reason = `Published tuition starts slightly above your budget (within 20%).`;
+      reason = `Published tuition (${rangeLabel}) starts slightly above your budget (within 20%)${annualNote}.`;
     } else {
       pts = 0;
-      reason = `Published tuition (PHP ${minAmt.toLocaleString("en-PH")} / ${feeBasis}) exceeds your PHP ${budget.toLocaleString("en-PH")} / ${basis} budget.`;
+      reason = `Published tuition (${rangeLabel}) exceeds your PHP ${budget.toLocaleString("en-PH")} / ${normalizedBasis} budget${annualNote}.`;
     }
     if (pts > bestPoints) {
       bestPoints = pts;
@@ -35341,7 +35355,12 @@ function mergeLiveAndBaselineCatalog(liveRecords, baselineRecords) {
     const mergedPrograms = !isPendingPlaceholder && !isSparseUnverified && (live.programs || []).length > 0 ? live.programs : base.programs;
     const mergedReqs = !isPendingPlaceholder && (live.admissionRequirements || []).length > 0 ? live.admissionRequirements : base.admissionRequirements;
     const mergedExams = !isPendingPlaceholder && (live.entranceExaminations || []).length > 0 ? live.entranceExaminations : base.entranceExaminations;
-    const mergedFees = !isPendingPlaceholder && (live.tuitionFees || []).length > 0 ? live.tuitionFees : base.tuitionFees;
+    const hasNumericFee = (fees) => fees.some((f2) => {
+      if (!f2 || typeof f2 !== "object") return false;
+      const rec = f2;
+      return typeof rec.amountMin === "number" && Number.isFinite(rec.amountMin) || typeof rec.amountMax === "number" && Number.isFinite(rec.amountMax);
+    });
+    const mergedFees = !isPendingPlaceholder && (live.tuitionFees || []).length > 0 && (hasNumericFee(live.tuitionFees || []) || !hasNumericFee(base.tuitionFees || [])) ? live.tuitionFees : base.tuitionFees;
     const mergedLinks = !isPendingPlaceholder && (live.applicationLinks || []).length > 0 ? live.applicationLinks : base.applicationLinks;
     const mergedDeadlines = !isPendingPlaceholder && (live.applicationDeadlines || []).length > 0 ? live.applicationDeadlines : base.applicationDeadlines;
     const mergedSources = !isPendingPlaceholder && !isSparseUnverified && (live.sourceUrls || []).length > 0 ? live.sourceUrls : base.sourceUrls;
@@ -35367,23 +35386,13 @@ function mergeLiveAndBaselineCatalog(liveRecords, baselineRecords) {
   return [...byId.values()].sort((a, b2) => a.name.localeCompare(b2.name));
 }
 
-// client/catalogService.js
-var CatalogOpType;
-(function(CatalogOpType2) {
-  CatalogOpType2["CREATE"] = "create";
-  CatalogOpType2["UPDATE"] = "update";
-  CatalogOpType2["DELETE"] = "delete";
-  CatalogOpType2["LIST"] = "list";
-  CatalogOpType2["GET"] = "get";
-  CatalogOpType2["WRITE"] = "write";
-})(CatalogOpType || (CatalogOpType = {}));
+// client/catalogService.ts
 var VALID_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
 var VALID_COLORS = /* @__PURE__ */ new Set(["green", "maroon", "gold", "rust", "lilac"]);
 var VALID_STATUSES = /* @__PURE__ */ new Set(["pending", "partial", "verified"]);
 var BOOTSTRAPPED_ADMIN_EMAILS = /* @__PURE__ */ new Set(["enricomigsduran@gmail.com"]);
 function isBootstrappedAdminUser(user) {
-  if (!user || !user.emailVerified || !user.email)
-    return false;
+  if (!user || !user.emailVerified || !user.email) return false;
   return BOOTSTRAPPED_ADMIN_EMAILS.has(user.email.trim().toLowerCase());
 }
 function slugifyCatalogId(raw) {
@@ -35394,8 +35403,7 @@ function cleanStr(val, maxLen) {
 }
 function cleanHttpsUrl(val, maxLen = 500) {
   const s = cleanStr(val, maxLen);
-  if (!s)
-    return "";
+  if (!s) return "";
   try {
     const parsed = new URL(s);
     if (parsed.protocol !== "https:" || parsed.username || parsed.password) {
@@ -35412,8 +35420,7 @@ function sanitizeCatalogUniversity(raw, adminUid) {
     throw new Error("University slug ID must contain letters, numbers, hyphens, or underscores.");
   }
   const name4 = cleanStr(raw.name, 200);
-  if (!name4)
-    throw new Error("University name is required.");
+  if (!name4) throw new Error("University name is required.");
   const shortName = cleanStr(raw.shortName || name4, 60) || name4.slice(0, 60);
   const city = cleanStr(raw.city || "Manila", 100) || "Manila";
   const campusLocation = cleanStr(raw.campusLocation || city, 300) || city;
@@ -35474,9 +35481,17 @@ function sanitizeCatalogUniversity(raw, adminUid) {
     discardedValue: cleanStr(c?.discardedValue, 300),
     reason: cleanStr(c?.reason, 300)
   })).filter((c) => c.field.length > 0);
-  const sourceUrls = Array.from(new Set((Array.isArray(raw.sourceUrls) ? raw.sourceUrls : []).map((u) => cleanHttpsUrl(u)).filter(Boolean))).slice(0, 50);
+  const sourceUrls = Array.from(
+    new Set(
+      (Array.isArray(raw.sourceUrls) ? raw.sourceUrls : []).map((u) => cleanHttpsUrl(u)).filter(Boolean)
+    )
+  ).slice(0, 50);
   const sourceNotes = (Array.isArray(raw.sourceNotes) ? raw.sourceNotes : []).map((n) => cleanStr(n, 600)).filter(Boolean).slice(0, 30);
-  const academicYears = Array.from(new Set((Array.isArray(raw.academicYears) ? raw.academicYears : []).map((y2) => cleanStr(y2, 40)).filter(Boolean))).slice(0, 10);
+  const academicYears = Array.from(
+    new Set(
+      (Array.isArray(raw.academicYears) ? raw.academicYears : []).map((y2) => cleanStr(y2, 40)).filter(Boolean)
+    )
+  ).slice(0, 10);
   return {
     id,
     name: name4,
@@ -35505,10 +35520,8 @@ function sanitizeCatalogUniversity(raw, adminUid) {
   };
 }
 async function verifyAdminAccess(db2, user) {
-  if (!user || !user.emailVerified)
-    return false;
-  if (isBootstrappedAdminUser(user))
-    return true;
+  if (!user || !user.emailVerified) return false;
+  if (isBootstrappedAdminUser(user)) return true;
   try {
     const snap = await getDoc(doc(db2, "admins", user.uid));
     return snap.exists();
@@ -35519,11 +35532,14 @@ async function verifyAdminAccess(db2, user) {
 async function loadPublishedCatalogUniversities(db2, reportError) {
   const path = "catalogUniversities";
   try {
-    const q = query(collection(db2, path), where("isPublished", "==", true));
+    const q = query(
+      collection(db2, path),
+      where("isPublished", "==", true)
+    );
     const snap = await getDocs(q);
     return snap.docs.map((d) => d.data()).sort((a, b2) => a.name.localeCompare(b2.name));
   } catch (error) {
-    reportError(error, CatalogOpType.LIST, path);
+    reportError(error, "list" /* LIST */, path);
   }
 }
 async function saveCatalogUniversity(db2, user, draft, reportError) {
@@ -35550,7 +35566,7 @@ async function saveCatalogUniversity(db2, user, draft, reportError) {
     });
     return clean;
   } catch (error) {
-    reportError(error, CatalogOpType.WRITE, path);
+    reportError(error, "write" /* WRITE */, path);
   }
 }
 async function deleteCatalogUniversity(db2, universityId, reportError) {
@@ -35561,7 +35577,7 @@ async function deleteCatalogUniversity(db2, universityId, reportError) {
   try {
     await deleteDoc(doc(db2, "catalogUniversities", universityId));
   } catch (error) {
-    reportError(error, CatalogOpType.DELETE, path);
+    reportError(error, "delete" /* DELETE */, path);
   }
 }
 async function recordCollectionRun(db2, user, run, reportError) {
@@ -35585,7 +35601,7 @@ async function recordCollectionRun(db2, user, run, reportError) {
     });
     return runId;
   } catch (error) {
-    reportError(error, CatalogOpType.CREATE, path);
+    reportError(error, "create" /* CREATE */, path);
   }
 }
 async function getFreshIdToken(auth2) {
@@ -35595,17 +35611,52 @@ async function getFreshIdToken(auth2) {
   }
   return user.getIdToken();
 }
+var CLIENT_ACADEMIC_CALENDAR = {
+  "dlsu-manila": "trimester",
+  "mapua-manila": "quarterm",
+  "ust-manila": "semester",
+  "feu-manila": "semester",
+  "sanbeda-manila": "semester",
+  "up-manila": "semester",
+  "pup-sta-mesa": "semester",
+  "tup-manila": "semester",
+  "pnu-manila": "semester",
+  "plm-manila": "semester",
+  "adamson-manila": "semester",
+  "ue-manila": "semester",
+  "lpu-manila": "semester",
+  "ceu-manila": "semester",
+  spumanila: "semester"
+};
 function catalogRecordToExplorerDetail(docItem) {
-  const tuitionAmountCount = docItem.tuitionFees.filter((f2) => typeof f2.amountMin === "number" || typeof f2.amountMax === "number").length;
-  const freeTuition = docItem.tuitionFees.some((f2) => f2.amountMin === 0 && f2.amountMax === 0);
+  const tuitionAmountCount = docItem.tuitionFees.filter(
+    (f2) => typeof f2.amountMin === "number" || typeof f2.amountMax === "number"
+  ).length;
+  const freeTuition = docItem.tuitionFees.some(
+    (f2) => f2.amountMin === 0 && f2.amountMax === 0
+  );
+  const academicCalendar = CLIENT_ACADEMIC_CALENDAR[docItem.id] || (docItem.tuitionFees.some((f2) => f2.basis === "trimester") ? "trimester" : docItem.tuitionFees.some((f2) => f2.basis === "quarterm" || f2.basis === "quarter") ? "quarterm" : "semester");
+  let tuitionSummary = freeTuition ? "Free (RA 10931)" : null;
+  if (!tuitionSummary) {
+    const firstNumericFee = docItem.tuitionFees.find(
+      (f2) => typeof f2.amountMin === "number" || typeof f2.amountMax === "number"
+    );
+    if (firstNumericFee) {
+      const minAmt = typeof firstNumericFee.amountMin === "number" ? firstNumericFee.amountMin : firstNumericFee.amountMax ?? 0;
+      const maxAmt = typeof firstNumericFee.amountMax === "number" ? firstNumericFee.amountMax : minAmt;
+      const rawBasis = String(firstNumericFee.basis || "").trim().toLowerCase();
+      const basis = rawBasis && rawBasis !== "unspecified" && rawBasis !== "unspecified_or_mixed" ? rawBasis : academicCalendar;
+      tuitionSummary = minAmt === maxAmt ? `PHP ${minAmt.toLocaleString("en-PH")} / ${basis}` : `PHP ${minAmt.toLocaleString("en-PH")}\u2013${maxAmt.toLocaleString("en-PH")} / ${basis}`;
+    }
+  }
   const firstExam = docItem.entranceExaminations[0];
   let examSummary = null;
   if (firstExam) {
     const cov = String(firstExam.coverage || "");
-    if (/waived/i.test(cov) && !/except/i.test(cov)) {
+    if (/\b(?:entrance\s+)?exam(?:ination)?\s+is\s+waived\b|\bno\s+entrance\s+exam(?:ination)?\s+required\b/i.test(
+      cov
+    ) && !/\bexcept\b/i.test(cov)) {
       examSummary = "Exam waived";
-    } else if (/waived/i.test(cov) && /except/i.test(cov)) {
-      examSummary = firstExam.examName ? `${firstExam.examName} (mostly waived)` : "Mostly waived";
     } else {
       examSummary = firstExam.examName || "Required";
     }
@@ -35677,10 +35728,12 @@ function catalogRecordToExplorerDetail(docItem) {
     collected_at: docItem.collectedAt || null,
     academic_year: docItem.academicYear || null,
     academic_years: docItem.academicYears || [],
+    academic_calendar: academicCalendar,
     last_verified_at: docItem.lastVerifiedAt || null,
     program_count: docItem.programs.length,
     tuition_amount_count: tuitionAmountCount,
     free_tuition: freeTuition,
+    tuition_summary: tuitionSummary,
     exam_summary: examSummary,
     programs: docItem.programs.map((p2) => ({
       id: p2.id,
@@ -35773,7 +35826,11 @@ function scoreLiveCatalogRecommendations(records, preferences, rawWeights, maxIt
 }
 function queryLiveCatalogUniversities(details, options) {
   const byId = new Map(details.map((u) => [u.id, u]));
-  return searchCatalogUniversities(details, (schoolId) => byId.get(schoolId)?.programs || [], options);
+  return searchCatalogUniversities(
+    details,
+    (schoolId) => byId.get(schoolId)?.programs || [],
+    options
+  );
 }
 function queryLiveCatalogPrograms(details, options) {
   const allPrograms = details.flatMap((u) => u.programs || []);

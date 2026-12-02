@@ -78,7 +78,14 @@ function roundTo(value: number, decimals: number): number {
   return Math.round(value * factor) / factor;
 }
 
-const VALID_BUDGET_BASES = new Set(["semester", "trimester", "year", "unit"]);
+const VALID_BUDGET_BASES = new Set([
+  "semester",
+  "trimester",
+  "quarterm",
+  "quarter",
+  "year",
+  "unit",
+]);
 
 export function normalizeWeights(
   weights?: Record<string, unknown> | null,
@@ -225,7 +232,7 @@ export interface CleanedPreferences {
   sector: string | null;
   sectors: ValidSector[];
   budget: number | null;
-  budget_basis: "semester" | "trimester" | "year" | "unit" | null;
+  budget_basis: "semester" | "trimester" | "quarterm" | "quarter" | "year" | "unit" | null;
 }
 
 export function validatePreferences(
@@ -396,11 +403,15 @@ function sectorMatch(
   };
 }
 
-function convertToAnnualPhp(amount: number, basis: string): number | null {
+export function convertToAnnualPhp(
+  amount: number,
+  basis: string,
+): number | null {
   const b = basis.trim().toLowerCase();
   if (b === "year" || b === "annual") return amount;
   if (b === "semester" || b === "sem") return amount * 2;
   if (b === "trimester" || b === "term") return amount * 3;
+  if (b === "quarterm" || b === "quarter") return amount * 4;
   if (b === "unit") return amount * 36; // typical ~18 units × 2 semesters
   return null;
 }
@@ -436,7 +447,8 @@ function budgetMatch(
     };
   }
 
-  const budgetAnnual = convertToAnnualPhp(budget, basis);
+  const normalizedBasis = basis.trim().toLowerCase() || "semester";
+  const budgetAnnual = convertToAnnualPhp(budget, normalizedBasis);
   let bestPoints = -1;
   let bestReason = "";
 
@@ -445,36 +457,50 @@ function budgetMatch(
       typeof fee.amount_min === "number" ? fee.amount_min : (fee.amount_max ?? 0);
     const maxAmt =
       typeof fee.amount_max === "number" ? fee.amount_max : minAmt;
-    const feeBasis = (fee.basis || "semester").toLowerCase();
+    const rawFeeBasis = (fee.basis || "").trim().toLowerCase();
+    const feeBasis =
+      rawFeeBasis && rawFeeBasis !== "unspecified" && rawFeeBasis !== "unspecified_or_mixed"
+        ? rawFeeBasis
+        : "semester";
 
     let compMin = minAmt;
     let compMax = maxAmt;
     let compBudget = budget;
+    let convertedAnnual = false;
 
-    if (feeBasis !== basis && budgetAnnual !== null) {
+    if (feeBasis !== normalizedBasis && budgetAnnual !== null) {
       const feeMinAnnual = convertToAnnualPhp(minAmt, feeBasis);
       const feeMaxAnnual = convertToAnnualPhp(maxAmt, feeBasis);
       if (feeMinAnnual !== null && feeMaxAnnual !== null) {
         compMin = feeMinAnnual;
         compMax = feeMaxAnnual;
         compBudget = budgetAnnual;
+        convertedAnnual = true;
       }
     }
+
+    const rangeLabel =
+      minAmt === maxAmt
+        ? `PHP ${minAmt.toLocaleString("en-PH")} / ${feeBasis}`
+        : `PHP ${minAmt.toLocaleString("en-PH")}–${maxAmt.toLocaleString("en-PH")} / ${feeBasis}`;
+    const annualNote = convertedAnnual
+      ? ` (annualized: PHP ${compMin.toLocaleString("en-PH")}${compMax !== compMin ? `–${compMax.toLocaleString("en-PH")}` : ""}/year vs. your PHP ${compBudget.toLocaleString("en-PH")}/year from PHP ${budget.toLocaleString("en-PH")} / ${normalizedBasis})`
+      : "";
 
     let pts = 0;
     let reason = "";
     if (compMax <= compBudget) {
       pts = 1;
-      reason = `Published tuition (PHP ${minAmt.toLocaleString("en-PH")}–${maxAmt.toLocaleString("en-PH")} / ${feeBasis}) fits within your budget.`;
+      reason = `Published tuition (${rangeLabel}) fits within your PHP ${budget.toLocaleString("en-PH")} / ${normalizedBasis} budget${annualNote}.`;
     } else if (compMin <= compBudget) {
       pts = 0.8;
-      reason = `Lower tuition estimate (PHP ${minAmt.toLocaleString("en-PH")} / ${feeBasis}) fits within your budget; upper range may exceed it.`;
+      reason = `Lower tuition estimate (${rangeLabel}) fits within your budget, though the upper range may exceed it${annualNote}.`;
     } else if (compBudget > 0 && compMin <= compBudget * 1.2) {
       pts = 0.5;
-      reason = `Published tuition starts slightly above your budget (within 20%).`;
+      reason = `Published tuition (${rangeLabel}) starts slightly above your budget (within 20%)${annualNote}.`;
     } else {
       pts = 0;
-      reason = `Published tuition (PHP ${minAmt.toLocaleString("en-PH")} / ${feeBasis}) exceeds your PHP ${budget.toLocaleString("en-PH")} / ${basis} budget.`;
+      reason = `Published tuition (${rangeLabel}) exceeds your PHP ${budget.toLocaleString("en-PH")} / ${normalizedBasis} budget${annualNote}.`;
     }
 
     if (pts > bestPoints) {

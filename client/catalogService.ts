@@ -29,6 +29,10 @@ import {
   type CandidateInput,
   type RecommendationResponse,
 } from "../src/algorithms/matching.js";
+import {
+  parseMatchSentence,
+  type ParsedMatchQuery,
+} from "../src/algorithms/nlpQueryParser.js";
 export { mergeLiveAndBaselineCatalog } from "../src/algorithms/catalogMerge.js";
 
 export enum CatalogOpType {
@@ -524,6 +528,24 @@ export async function getFreshIdToken(auth: Auth): Promise<string> {
 }
 
 // --- Converters for seamless integration with public Explorer UI (app.js) ---
+const CLIENT_ACADEMIC_CALENDAR: Record<string, "semester" | "trimester" | "quarterm"> = {
+  "dlsu-manila": "trimester",
+  "mapua-manila": "quarterm",
+  "ust-manila": "semester",
+  "feu-manila": "semester",
+  "sanbeda-manila": "semester",
+  "up-manila": "semester",
+  "pup-sta-mesa": "semester",
+  "tup-manila": "semester",
+  "pnu-manila": "semester",
+  "plm-manila": "semester",
+  "adamson-manila": "semester",
+  "ue-manila": "semester",
+  "lpu-manila": "semester",
+  "ceu-manila": "semester",
+  spumanila: "semester",
+};
+
 export function catalogRecordToExplorerDetail(docItem: CatalogUniversityRecord) {
   const tuitionAmountCount = docItem.tuitionFees.filter(
     (f) => typeof f.amountMin === "number" || typeof f.amountMax === "number",
@@ -531,14 +553,49 @@ export function catalogRecordToExplorerDetail(docItem: CatalogUniversityRecord) 
   const freeTuition = docItem.tuitionFees.some(
     (f) => f.amountMin === 0 && f.amountMax === 0,
   );
+  const academicCalendar: "semester" | "trimester" | "quarterm" =
+    CLIENT_ACADEMIC_CALENDAR[docItem.id] ||
+    (docItem.tuitionFees.some((f) => f.basis === "trimester")
+      ? "trimester"
+      : docItem.tuitionFees.some((f) => f.basis === "quarterm" || f.basis === "quarter")
+        ? "quarterm"
+        : "semester");
+  let tuitionSummary: string | null = freeTuition ? "Free (RA 10931)" : null;
+  if (!tuitionSummary) {
+    const firstNumericFee = docItem.tuitionFees.find(
+      (f) => typeof f.amountMin === "number" || typeof f.amountMax === "number",
+    );
+    if (firstNumericFee) {
+      const minAmt =
+        typeof firstNumericFee.amountMin === "number"
+          ? firstNumericFee.amountMin
+          : (firstNumericFee.amountMax ?? 0);
+      const maxAmt =
+        typeof firstNumericFee.amountMax === "number"
+          ? firstNumericFee.amountMax
+          : minAmt;
+      const rawBasis = String(firstNumericFee.basis || "").trim().toLowerCase();
+      const basis =
+        rawBasis && rawBasis !== "unspecified" && rawBasis !== "unspecified_or_mixed"
+          ? rawBasis
+          : academicCalendar;
+      tuitionSummary =
+        minAmt === maxAmt
+          ? `PHP ${minAmt.toLocaleString("en-PH")} / ${basis}`
+          : `PHP ${minAmt.toLocaleString("en-PH")}–${maxAmt.toLocaleString("en-PH")} / ${basis}`;
+    }
+  }
   const firstExam = docItem.entranceExaminations[0];
   let examSummary: string | null = null;
   if (firstExam) {
     const cov = String(firstExam.coverage || "");
-    if (/waived/i.test(cov) && !/except/i.test(cov)) {
+    if (
+      /\b(?:entrance\s+)?exam(?:ination)?\s+is\s+waived\b|\bno\s+entrance\s+exam(?:ination)?\s+required\b/i.test(
+        cov,
+      ) &&
+      !/\bexcept\b/i.test(cov)
+    ) {
       examSummary = "Exam waived";
-    } else if (/waived/i.test(cov) && /except/i.test(cov)) {
-      examSummary = firstExam.examName ? `${firstExam.examName} (mostly waived)` : "Mostly waived";
     } else {
       examSummary = firstExam.examName || "Required";
     }
@@ -612,10 +669,12 @@ export function catalogRecordToExplorerDetail(docItem: CatalogUniversityRecord) 
     collected_at: docItem.collectedAt || null,
     academic_year: docItem.academicYear || null,
     academic_years: docItem.academicYears || [],
+    academic_calendar: academicCalendar,
     last_verified_at: docItem.lastVerifiedAt || null,
     program_count: docItem.programs.length,
     tuition_amount_count: tuitionAmountCount,
     free_tuition: freeTuition,
+    tuition_summary: tuitionSummary,
     exam_summary: examSummary,
     programs: docItem.programs.map((p) => ({
       id: p.id,
@@ -755,4 +814,31 @@ export function queryLiveCatalogPrograms(
 ) {
   const allPrograms = details.flatMap((u) => u.programs || []);
   return searchCatalogPrograms(allPrograms, options);
+}
+
+export function parseLiveCatalogMatchQuery(
+  records: CatalogUniversityRecord[],
+  sentence: string,
+): ParsedMatchQuery {
+  const programNamesSet = new Set<string>();
+  const campusAreasSet = new Set<string>();
+  for (const u of records) {
+    for (const p of u.programs || []) {
+      if (p.name) programNamesSet.add(p.name);
+    }
+    const parts = String(u.campusLocation || "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter((s) => s && !/^metro manila$/i.test(s));
+    if (parts.length >= 2) {
+      const district = parts[parts.length - 2];
+      if (district) campusAreasSet.add(district);
+    } else if (parts[0]) {
+      campusAreasSet.add(parts[0]);
+    }
+  }
+  return parseMatchSentence(sentence, {
+    programNames: Array.from(programNamesSet),
+    campusAreas: Array.from(campusAreasSet),
+  });
 }

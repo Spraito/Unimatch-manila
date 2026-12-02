@@ -371,6 +371,37 @@ export function initCatalogStoreFromBaseline(force = false): void {
   baselineInitialized = true;
 }
 
+function hasNumericCatalogFees(record: ServerCatalogUniversity): boolean {
+  return record.tuitionFees.some(
+    (f) =>
+      (typeof f.amountMin === "number" && Number.isFinite(f.amountMin)) ||
+      (typeof f.amountMax === "number" && Number.isFinite(f.amountMax)),
+  );
+}
+
+function hydrateBaselineUpdatesIntoOverride(
+  override: ServerCatalogUniversity,
+): ServerCatalogUniversity {
+  const base = catalogById.get(override.id);
+  if (!base) return override;
+
+  const next: ServerCatalogUniversity = { ...override };
+  // Backfill newly verified baseline tuition if a persisted record lacks numeric tuition
+  if (!hasNumericCatalogFees(next) && hasNumericCatalogFees(base)) {
+    next.tuitionFees = base.tuitionFees;
+  }
+  // Correct stale "waived" exam copy on Mapúa/LPU unless explicitly verified by an admin
+  if (
+    next.collectionStatus !== "verified" &&
+    (next.id === "mapua-manila" || next.id === "lpu-manila") &&
+    next.entranceExaminations.some((e) => /\bwaived\b/i.test(e.coverage || "")) &&
+    base.entranceExaminations.length > 0
+  ) {
+    next.entranceExaminations = base.entranceExaminations;
+  }
+  return next;
+}
+
 export function loadPersistedCatalogLocal(): {
   overridesLoaded: number;
   runsLoaded: number;
@@ -397,7 +428,9 @@ export function loadPersistedCatalogLocal(): {
     if (parsed.overrides && typeof parsed.overrides === "object") {
       for (const [key, value] of Object.entries(parsed.overrides)) {
         try {
-          const clean = sanitizeServerCatalogUniversity({ ...value, id: key });
+          const clean = hydrateBaselineUpdatesIntoOverride(
+            sanitizeServerCatalogUniversity({ ...value, id: key }),
+          );
           deletedCatalogIds.delete(clean.id);
           catalogOverridesLocal.set(clean.id, clean);
           catalogById.set(clean.id, clean);
@@ -452,15 +485,17 @@ export async function loadCatalogFromPostgres(): Promise<{
       continue;
     }
     try {
-      const clean = sanitizeServerCatalogUniversity(
-        {
-          ...row.payload,
-          id: row.id,
-          isPublished: row.is_published,
-          collectionStatus: row.collection_status,
-          updatedBy: row.updated_by ?? undefined,
-        },
-        row.updated_by ?? undefined,
+      const clean = hydrateBaselineUpdatesIntoOverride(
+        sanitizeServerCatalogUniversity(
+          {
+            ...row.payload,
+            id: row.id,
+            isPublished: row.is_published,
+            collectionStatus: row.collection_status,
+            updatedBy: row.updated_by ?? undefined,
+          },
+          row.updated_by ?? undefined,
+        ),
       );
       clean.updatedAt = row.updated_at;
       deletedCatalogIds.delete(clean.id);

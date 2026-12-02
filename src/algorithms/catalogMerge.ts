@@ -59,8 +59,19 @@ export function mergeLiveAndBaselineCatalog<T extends MergeableCatalogRecord>(
       !isPendingPlaceholder && (live.entranceExaminations || []).length > 0
         ? live.entranceExaminations
         : base.entranceExaminations;
+    const hasNumericFee = (fees: unknown[]): boolean =>
+      fees.some((f) => {
+        if (!f || typeof f !== "object") return false;
+        const rec = f as Record<string, unknown>;
+        return (
+          (typeof rec.amountMin === "number" && Number.isFinite(rec.amountMin)) ||
+          (typeof rec.amountMax === "number" && Number.isFinite(rec.amountMax))
+        );
+      });
     const mergedFees =
-      !isPendingPlaceholder && (live.tuitionFees || []).length > 0
+      !isPendingPlaceholder &&
+      (live.tuitionFees || []).length > 0 &&
+      (hasNumericFee(live.tuitionFees || []) || !hasNumericFee(base.tuitionFees || []))
         ? live.tuitionFees
         : base.tuitionFees;
     const mergedLinks =

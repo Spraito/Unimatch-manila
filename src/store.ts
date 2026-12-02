@@ -31,6 +31,10 @@ import {
   type Criterion,
   type RecommendationResponse,
 } from "./algorithms/matching.js";
+import {
+  parseMatchSentence,
+  type ParsedMatchQuery,
+} from "./algorithms/nlpQueryParser.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -818,12 +822,26 @@ export function initStore(): void {
           : [];
       }
     }
-    if ((feesByUniversity.get(schoolId)?.length ?? 0) === 0 && structured.tuition_fees.length > 0) {
+    const existingFees = feesByUniversity.get(schoolId) ?? [];
+    const existingHasNumericFees = existingFees.some(
+      (f) => typeof f.amount_min === "number" || typeof f.amount_max === "number",
+    );
+    const supplementHasNumericFees = structured.tuition_fees.some(
+      (f) => typeof f.amount_min === "number" || typeof f.amount_max === "number",
+    );
+    if (
+      (existingFees.length === 0 || (!existingHasNumericFees && supplementHasNumericFees)) &&
+      structured.tuition_fees.length > 0
+    ) {
       feesByUniversity.set(
         schoolId,
         structured.tuition_fees.map((f) => ({ ...f, last_verified_at: verifiedAt })),
       );
-      if (!Array.isArray(school.evidence.tuition_estimates) || school.evidence.tuition_estimates.length === 0) {
+      if (
+        !Array.isArray(school.evidence.tuition_estimates) ||
+        school.evidence.tuition_estimates.length === 0 ||
+        (!existingHasNumericFees && supplementHasNumericFees)
+      ) {
         school.evidence.tuition_estimates = Array.isArray(supplement.tuition_estimates)
           ? supplement.tuition_estimates
           : [];
@@ -902,6 +920,68 @@ export function loadStructured(schoolId: string) {
   };
 }
 
+const ACADEMIC_CALENDAR_BY_SCHOOL: Record<string, "semester" | "trimester" | "quarterm"> = {
+  "dlsu-manila": "trimester",
+  "mapua-manila": "quarterm",
+  "ust-manila": "semester",
+  "feu-manila": "semester",
+  "sanbeda-manila": "semester",
+  "up-manila": "semester",
+  "pup-sta-mesa": "semester",
+  "tup-manila": "semester",
+  "pnu-manila": "semester",
+  "plm-manila": "semester",
+  "adamson-manila": "semester",
+  "ue-manila": "semester",
+  "lpu-manila": "semester",
+  "ceu-manila": "semester",
+  spumanila: "semester",
+};
+
+function resolveAcademicCalendar(
+  schoolId: string,
+  fees: Array<{ basis?: string | null }>,
+): "semester" | "trimester" | "quarterm" {
+  const mapped = ACADEMIC_CALENDAR_BY_SCHOOL[schoolId];
+  if (mapped) return mapped;
+  for (const f of fees) {
+    const b = String(f.basis || "").trim().toLowerCase();
+    if (b === "trimester") return "trimester";
+    if (b === "quarterm" || b === "quarter") return "quarterm";
+  }
+  return "semester";
+}
+
+function summarizeTuition(
+  fees: Array<{
+    amount_min: number | null;
+    amount_max: number | null;
+    basis: string;
+  }>,
+  freeTuition: boolean,
+  fallbackCalendar: "semester" | "trimester" | "quarterm",
+): string | null {
+  if (freeTuition) return "Free (RA 10931)";
+  const numeric = fees.find(
+    (f) => typeof f.amount_min === "number" || typeof f.amount_max === "number",
+  );
+  if (!numeric) return null;
+  const minAmt =
+    typeof numeric.amount_min === "number" ? numeric.amount_min : (numeric.amount_max ?? 0);
+  const maxAmt =
+    typeof numeric.amount_max === "number" ? numeric.amount_max : minAmt;
+  const rawBasis = String(numeric.basis || "").trim().toLowerCase();
+  const basis =
+    rawBasis && rawBasis !== "unspecified" && rawBasis !== "unspecified_or_mixed"
+      ? rawBasis
+      : fallbackCalendar;
+  const minText = minAmt.toLocaleString("en-PH");
+  const maxText = maxAmt.toLocaleString("en-PH");
+  return minAmt === maxAmt
+    ? `PHP ${minText} / ${basis}`
+    : `PHP ${minText}–${maxText} / ${basis}`;
+}
+
 export function serializeSchool(school: UniversityRecord, detail = false) {
   const programCount = (programsByUniversity.get(school.id) ?? []).length;
   const structuredFees = feesByUniversity.get(school.id) ?? [];
@@ -912,14 +992,19 @@ export function serializeSchool(school: UniversityRecord, detail = false) {
   const freeTuition = structuredFees.some(
     (f) => f.amount_min === 0 && f.amount_max === 0,
   );
+  const academicCalendar = resolveAcademicCalendar(school.id, structuredFees);
+  const tuitionSummary = summarizeTuition(structuredFees, freeTuition, academicCalendar);
   const firstExam = structuredExams[0];
   let examSummary: string | null = null;
   if (firstExam) {
     const cov = String(firstExam.coverage || "");
-    if (/waived/i.test(cov) && !/except/i.test(cov)) {
+    if (
+      /\b(?:entrance\s+)?exam(?:ination)?\s+is\s+waived\b|\bno\s+entrance\s+exam(?:ination)?\s+required\b/i.test(
+        cov,
+      ) &&
+      !/\bexcept\b/i.test(cov)
+    ) {
       examSummary = "Exam waived";
-    } else if (/waived/i.test(cov) && /except/i.test(cov)) {
-      examSummary = firstExam.exam_name ? `${firstExam.exam_name} (mostly waived)` : "Mostly waived";
     } else {
       examSummary = firstExam.exam_name || "Required";
     }
@@ -937,6 +1022,7 @@ export function serializeSchool(school: UniversityRecord, detail = false) {
     collected_at: school.collected_at,
     academic_year: school.academic_year,
     academic_years_json: JSON.stringify(school.academic_years),
+    academic_calendar: academicCalendar,
     last_verified_at: school.last_verified_at,
     program_count: programCount,
     review_required: true,
@@ -951,6 +1037,7 @@ export function serializeSchool(school: UniversityRecord, detail = false) {
       structuredFeeAmountCount,
     ),
     free_tuition: freeTuition,
+    tuition_summary: tuitionSummary,
     exam_summary: examSummary,
   };
 
@@ -1198,6 +1285,32 @@ export function rankedRecommendations(
     candidates = perUniversity;
   }
   return recommend(candidates, preferences, weights, limit);
+}
+
+export function parseNaturalMatchQuery(sentence: string): ParsedMatchQuery {
+  const programNamesSet = new Set<string>();
+  for (const progs of programsByUniversity.values()) {
+    for (const p of progs) {
+      if (p.name) programNamesSet.add(p.name);
+    }
+  }
+  const campusAreasSet = new Set<string>();
+  for (const u of universities.values()) {
+    const parts = String(u.campus_location || "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter((s) => s && !/^metro manila$/i.test(s));
+    if (parts.length >= 2) {
+      const district = parts[parts.length - 2];
+      if (district) campusAreasSet.add(district);
+    } else if (parts[0]) {
+      campusAreasSet.add(parts[0]);
+    }
+  }
+  return parseMatchSentence(sentence, {
+    programNames: Array.from(programNamesSet),
+    campusAreas: Array.from(campusAreasSet),
+  });
 }
 
 export function collectionHistory(limit = 10) {

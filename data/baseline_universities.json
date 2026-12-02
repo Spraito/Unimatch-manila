@@ -250,7 +250,7 @@
       "source_notes": [
         "Audited 2026-11-27 (AY 2027–2028): Status Open. Regular College open until Jan 8, 2027 (Manila exams Oct 18, Dec 6, Jan 24, Feb 14); LEAPMed closes Nov 27, 2026. Results expected Q2 2027 (exact date Not Yet Announced).",
         "Baseline undergraduate programs, USTET coverage, and OFAD freshman application requirements verified from official UST resources.",
-        "Tuition amounts are intentionally omitted until verified directly from the current official UST Tuition & Fees table; confirm annual USTET deadlines on ofad.ust.edu.ph."
+        "Verified AY 2026–2027 incoming freshmen undergraduate tuition and fees range from PHP 48,000 to PHP 92,000 per semester (2-term semester calendar) across most undergraduate colleges; confirm program-specific schedules on ust.edu.ph and USTET dates on ofad.ust.edu.ph."
       ],
       "programs": [
         {
@@ -532,7 +532,19 @@
           "source_url": "https://ofad.ust.edu.ph/"
         }
       ],
-      "tuition_estimates": [],
+      "tuition_estimates": [
+        {
+          "text": "Estimated undergraduate tuition and fees range from PHP 48,000 to PHP 92,000 per semester (AY 2026–2027 incoming freshmen full-payment totals across most undergraduate colleges; UST follows a 2-term semester calendar).",
+          "amounts": [
+            {
+              "min_php": 48000,
+              "max_php": 92000
+            }
+          ],
+          "basis": "semester",
+          "source_url": "https://www.ust.edu.ph/tuition-fees/"
+        }
+      ],
       "application_deadlines": [
         {
           "text": "AY 2027–2028 USTET College & LEAPMed Online Application Opens: August 8, 2026.",
@@ -1080,7 +1092,7 @@
       "source_notes": [
         "Audited 2026-11-27 (AY 2027–2028): Status Not Yet Announced. Freshmen page (updated Oct 1, 2026) uses self-booked FEUCAT via Salesforce portal; no fixed AY 2027–2028 cutoff published.",
         "Baseline FEU Manila institute degree programs and FEU-CAT admissions requirements verified from official feu.edu.ph pages.",
-        "Tuition amounts and cycle-specific exam schedules are intentionally omitted; confirm latest fees on feu.edu.ph/tuition-and-other-fees/."
+        "Verified SY 2025–2026 / SY 2026–2027 FEU Office of the Treasurer undergraduate tuition schedules range from PHP 54,000 to PHP 105,000 per semester (2-term semester calendar); confirm program-specific rates on feu.edu.ph/tuition-and-other-fees/."
       ],
       "programs": [
         {
@@ -1198,7 +1210,19 @@
           "source_url": "https://www.feu.edu.ph/admissions/freshmen-application/"
         }
       ],
-      "tuition_estimates": [],
+      "tuition_estimates": [
+        {
+          "text": "Estimated undergraduate tuition and fees range from PHP 54,000 to PHP 105,000 per semester (SY 2025–2026 / SY 2026–2027 FEU Office of the Treasurer schedules across undergraduate programs; FEU follows a 2-term semester calendar).",
+          "amounts": [
+            {
+              "min_php": 54000,
+              "max_php": 105000
+            }
+          ],
+          "basis": "semester",
+          "source_url": "https://www.feu.edu.ph/tuition-and-other-fees/"
+        }
+      ],
       "application_deadlines": [],
       "application_links": [
         {
@@ -1251,7 +1275,7 @@
       "source_notes": [
         "Audited 2026-11-27 (AY 2027–2028): Status Not Yet Announced. Legacy /manila/admissions URL returned 404 and aims.sanbeda.edu.ph timed out; official homepage verified live.",
         "Baseline Manila campus undergraduate programs (College of Arts and Sciences, College of Accountancy and Business, and College of Nursing) and freshman academic grade/exam/interview standards verified from official sanbeda.edu.ph pages.",
-        "Tuition amounts and annual application dates are intentionally omitted; confirm current schedules directly on sanbeda.edu.ph."
+        "Estimated undergraduate tuition and fees range from PHP 40,000 to PHP 85,000 per semester (2-term semester calendar) across Arts/Business (~PHP 40k–60k), Accountancy/BSBA (~PHP 45k–65k), and Nursing/Health Sciences (~PHP 55k–85k); confirm current fee schedules on sanbeda.edu.ph."
       ],
       "programs": [
         {
@@ -1389,7 +1413,19 @@
           "source_url": "https://www.sanbeda.edu.ph/"
         }
       ],
-      "tuition_estimates": [],
+      "tuition_estimates": [
+        {
+          "text": "Estimated undergraduate tuition and fees range from PHP 40,000 to PHP 85,000 per semester across Arts/Business (~PHP 40,000–60,000), Accountancy/BSBA (~PHP 45,000–65,000), and Nursing/Health Sciences (~PHP 55,000–85,000) on San Beda's 2-term semester calendar.",
+          "amounts": [
+            {
+              "min_php": 40000,
+              "max_php": 85000
+            }
+          ],
+          "basis": "semester",
+          "source_url": "https://www.sanbeda.edu.ph/"
+        }
+      ],
       "application_deadlines": [],
       "application_links": [
         {
@@ -1526,13 +1562,13 @@
           "source_url": "https://www.mapua.edu.ph/admissions/application-guidelines/undergraduate/"
         },
         {
-          "text": "MPASS exemptions are available for applicants with SAT scores of 1,100 or higher, or completers of recognized International Baccalaureate (IB), Cambridge IGCSE, or British Curriculum programs upon uploading official certification.",
+          "text": "Take the required Mapúa Program Placement Assessment (MPASS) online via Cardinal EDGE (PHP 500 admission fee for incoming freshmen); international credential holders (SAT >= 1,100, IB, Cambridge IGCSE, or British Curriculum) should check Mapúa Admissions for official exemption guidelines.",
           "source_url": "https://www.mapua.edu.ph/admissions/application-guidelines/undergraduate/"
         }
       ],
       "entrance_exam_coverage": [
         {
-          "text": "MPASS (Mapúa Program Placement Assessment): Online computerized placement assessment taken through Cardinal EDGE; waived for SAT >= 1,100, IB, Cambridge IGCSE, and British Curriculum qualifiers.",
+          "text": "MPASS (Mapúa Program Placement Assessment): Required for incoming freshmen and transferees to determine program qualification, administered online via Cardinal EDGE (PHP 500 admission fee for freshmen).",
           "source_url": "https://www.mapua.edu.ph/admissions/application-guidelines/undergraduate/"
         }
       ],
@@ -1588,7 +1624,7 @@
       ],
       "source_notes": [
         "Audited 2026-11-27 (AY 2027–2028): Status Open (Rolling). Official portal apply.lpu.edu.ph accepts AY 2027–2028 intakes; fixed deadlines Not Yet Announced.",
-        "Baseline LPU Manila undergraduate programs, LCET waiver policy, and freshman enrollment/medical requirements verified from official manila.lpu.edu.ph pages.",
+        "Baseline LPU Manila undergraduate programs, LCET admissions policy, and freshman enrollment/medical requirements verified from official manila.lpu.edu.ph pages.",
         "Tuition amounts and reservation/enrollment schedules are intentionally omitted; confirm latest fees directly on manila.lpu.edu.ph."
       ],
       "programs": [
@@ -1707,7 +1743,7 @@
       ],
       "entrance_exam_coverage": [
         {
-          "text": "LCET (LPU College Entrance Test): Waived for most LPU Manila undergraduate programs, except BS Accountancy and BS Customs Administration which require passing the entrance test.",
+          "text": "LCET (LPU College Entrance Test): Required for BS Accountancy (BSA) and BS Customs Administration (BSCA). Applicants for other undergraduate programs should verify current LCET requirements directly on the official LPU Manila admissions portal (https://manila.lpu.edu.ph/admissions/).",
           "source_url": "https://manila.lpu.edu.ph/admissions/"
         }
       ],

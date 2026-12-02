@@ -1376,5 +1376,91 @@
   color: #9ad4ad;
 }
 
+/* Applied filters, filter chips, match badges & recommendation contrast -- */
+:root[data-theme="dark"] .active-filters,
+:root[data-theme="dark"] .recommend-active-filters {
+  color: #e4ece2;
+}
 
+:root[data-theme="dark"] .active-filters-label {
+  color: #c5d4c6;
+}
 
+:root[data-theme="dark"] .active-filter-chip {
+  background: #1b2f24;
+  border-color: #3d624d;
+  color: #e6f4ea;
+}
+
+:root[data-theme="dark"] .active-filter-chip span {
+  color: #9de0b5;
+}
+
+:root[data-theme="dark"] .active-filter-chip:hover,
+:root[data-theme="dark"] .active-filter-chip:focus-visible {
+  background: #243f31;
+  border-color: #5b8d71;
+  color: #f4fbf6;
+}
+
+:root[data-theme="dark"] .active-filter-reset {
+  color: #b8d3be;
+}
+
+:root[data-theme="dark"] .active-filter-reset:hover,
+:root[data-theme="dark"] .active-filter-reset:focus-visible {
+  color: #eef7f0;
+}
+
+:root[data-theme="dark"] .match-badge.is-exact {
+  background: #173324;
+  color: #a9e6be;
+  border-color: #2f6346;
+}
+
+:root[data-theme="dark"] .match-badge.is-close {
+  background: #172a3f;
+  color: #a8d1fb;
+  border-color: #2e557d;
+}
+
+:root[data-theme="dark"] .match-badge.is-related {
+  background: #362a13;
+  color: #f3d28a;
+  border-color: #6b5324;
+}
+
+:root[data-theme="dark"] .match-badge.is-broad {
+  background: #1f2a24;
+  color: #cdd9ce;
+  border-color: #3a4c42;
+}
+
+:root[data-theme="dark"] .card-match-preview {
+  background: #14221a;
+  border-color: #293c31;
+}
+
+:root[data-theme="dark"] .card-match-count,
+:root[data-theme="dark"] .recommend-tier-summary,
+:root[data-theme="dark"] .explain-weight,
+:root[data-theme="dark"] .match-unknown-note {
+  color: #b6c6b5;
+}
+
+:root[data-theme="dark"] .card-match-programs {
+  color: #e4ece2;
+}
+
+:root[data-theme="dark"] .results-tier-heading {
+  color: #c2d4c4;
+}
+
+:root[data-theme="dark"] .match-sector-tag {
+  color: #a8dfb9;
+}
+
+:root[data-theme="dark"] .explain-row.unavailable .explain-status,
+:root[data-theme="dark"] .explain-row.not_applicable .explain-status {
+  color: #b8c7b7;
+}

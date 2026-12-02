@@ -351,15 +351,25 @@ function matchBadge(category) {
   return `<span class="match-badge ${cls}">${e(category)}</span>`;
 }
 
+function calendarLabel(calendar) {
+  const c = String(calendar || "").trim().toLowerCase();
+  if (c === "trimester") return "Trimester (3 terms/yr)";
+  if (c === "quarterm" || c === "quarter") return "Quarterm (4 terms/yr)";
+  if (c === "semester") return "Semester (2 terms/yr)";
+  return "Semester (2 terms/yr)";
+}
+
 function schoolCard(school) {
   const saved = state.saved.includes(school.id),
     compared = state.compare.includes(school.id);
   const examLabel = shortExamLabel(school.exam_summary);
   const tuitionLabel = school.free_tuition
     ? "Free (RA 10931)"
-    : school.tuition_amount_count
-      ? "See fee guide"
-      : "Check portal";
+    : school.tuition_summary
+      ? school.tuition_summary
+      : school.tuition_amount_count
+        ? "See fee guide"
+        : "Check portal";
   const tuitionClass = school.free_tuition ? "metric-value is-free" : "metric-value";
   const sm = school.search_match;
   const matchedProgsHtml =
@@ -984,17 +994,19 @@ function renderCompareTableHtml(schools) {
       render: (s) => `<strong>${e(s.sector)}</strong> university`,
     },
     {
-      label: "Tuition & cost",
+      label: "Tuition & calendar",
       key: (s) => {
-        if (s.free_tuition) return "free";
+        const cal = s.academic_calendar || "semester";
+        if (s.free_tuition) return `free|${cal}`;
         const fees = s.structured?.tuition_fees || [];
-        return fees.map((f) => `${f.amount_min}-${f.amount_max}-${f.basis}`).join("|") || "unknown";
+        return `${fees.map((f) => `${f.amount_min}-${f.amount_max}-${f.basis}`).join("|") || "unknown"}|${cal}`;
       },
       render: (s) => {
+        const calNote = `<p class="muted">Calendar: ${e(calendarLabel(s.academic_calendar))}</p>`;
         if (s.free_tuition) {
-          return '<p class="is-free-text"><strong>Free tuition (RA 10931)</strong></p><p class="muted">Eligible Filipino undergraduates</p>';
+          return `<p class="is-free-text"><strong>Free tuition (RA 10931)</strong></p><p class="muted">Eligible Filipino undergraduates</p>${calNote}`;
         }
-        return structuredField(s, "tuition_fees", feeText, "Not published yet — check portal");
+        return `${structuredField(s, "tuition_fees", feeText, "Not published yet — check portal")}${calNote}`;
       },
     },
     {
@@ -1335,9 +1347,11 @@ function renderRecommendActiveFilters(rec) {
     chips.push({ key: "sector", label: `Type: ${sectorText}` });
   }
   if (rec.budget !== "") {
+    const activeBasis =
+      rec.result?.applied_filters?.budget_basis || rec.budgetBasis || "semester";
     chips.push({
       key: "budget",
-      label: `Budget: PHP ${Number(rec.budget).toLocaleString("en-PH")} / ${rec.budgetBasis}`,
+      label: `Budget: PHP ${Number(rec.budget).toLocaleString("en-PH")} / ${activeBasis}`,
     });
   }
   if (!chips.length) return "";
@@ -1522,7 +1536,18 @@ function renderRecommend() {
       <label class="recommend-field"><span>University type</span><select id="rec-sector"><option value="">All universities (no filter)</option><option value="Public" ${rec.sector === "Public" ? "selected" : ""}>Public only (Free tuition via RA 10931)</option><option value="Private" ${rec.sector === "Private" ? "selected" : ""}>Private only</option><option value="Public,Private" ${rec.sector === "Public,Private" ? "selected" : ""}>Both Public &amp; Private</option></select></label>
       <div class="recommend-budget">
         <label class="recommend-field"><span>Budget (PHP)</span><input id="rec-budget" type="number" min="0" max="10000000" step="1000" inputmode="numeric" placeholder="Optional" value="${e(rec.budget)}"></label>
-        <label class="recommend-field"><span>Per</span><select id="rec-basis">${["semester", "trimester", "year", "unit"].map((basis) => `<option value="${basis}" ${basis === rec.budgetBasis ? "selected" : ""}>${basis}</option>`).join("")}</select></label>
+        <label class="recommend-field"><span>Per</span><select id="rec-basis">${[
+          ["semester", "Semester (2/yr)"],
+          ["trimester", "Trimester (3/yr)"],
+          ["quarterm", "Quarterm (4/yr)"],
+          ["year", "Year (annual)"],
+          ["unit", "Unit"],
+        ]
+          .map(
+            ([basis, label]) =>
+              `<option value="${basis}" ${basis === rec.budgetBasis ? "selected" : ""}>${e(label)}</option>`,
+          )
+          .join("")}</select></label>
       </div>
       <details class="weight-panel">
         <summary>Customize priority weights</summary>
@@ -1701,6 +1726,7 @@ function structuredAdmissions(structured) {
   const feeFallbackUrl = allFees.map((r) => safeURL(r.source_url)).find(Boolean) || null;
   const feeSection = `<section class="profile-section">
     <h3>Tuition &amp; fees</h3>
+    <p class="muted-note">Academic calendar: <strong>${e(calendarLabel(state.detail?.academic_calendar))}</strong></p>
     ${
       verifiedFees.length
         ? `<ul class="structured-list">${verifiedFees
@@ -1803,9 +1829,11 @@ function renderDetails() {
     "Check official portal";
   const tuitionLabel = school.free_tuition
     ? "Free (RA 10931)"
-    : school.tuition_amount_count
-      ? "See Admissions & fees"
-      : "Check official portal";
+    : school.tuition_summary
+      ? school.tuition_summary
+      : school.tuition_amount_count
+        ? "See Admissions & fees"
+        : "Check official portal";
 
   let content = "";
   if (state.tab === "overview") {
@@ -1815,6 +1843,7 @@ function renderDetails() {
         <div><dt>Degree programs</dt><dd>${school.program_count || 0} listed</dd></div>
         <div><dt>Entrance exam</dt><dd>${e(examLabel)}</dd></div>
         <div><dt>Tuition</dt><dd class="${school.free_tuition ? "is-free-text" : ""}">${e(tuitionLabel)}</dd></div>
+        <div><dt>Academic calendar</dt><dd>${e(calendarLabel(school.academic_calendar))}</dd></div>
       </dl>
       ${
         links.length
@@ -2182,6 +2211,14 @@ document.addEventListener("click", (event) => {
 document.addEventListener("change", (event) => {
   const target = event.target;
   if (calendarManager.handleChange(target)) return;
+  if (target instanceof HTMLSelectElement && target.id === "rec-basis") {
+    state.recommend.budgetBasis = target.value || "semester";
+    const budgetVal = ($("#rec-budget")?.value || "").trim();
+    if (budgetVal !== "" && state.recommend.result) {
+      runRecommendation(true);
+    }
+    return;
+  }
   if (
     target instanceof HTMLSelectElement &&
     target.dataset.compareSlot !== undefined
