@@ -31,10 +31,6 @@ import {
   type Criterion,
   type RecommendationResponse,
 } from "./algorithms/matching.js";
-import {
-  parseMatchSentence,
-  type ParsedMatchQuery,
-} from "./algorithms/nlpQueryParser.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1462,31 +1458,5 @@ export function upsertRuntimeUniversityFromCatalog(
   );
 
   upsertSources(schoolId, sourcesList, verifiedAt);
-}
-
-/**
- * Offline classical NLP query parser backed by live catalog program names and
- * campus areas. Strictly read-only — never modifies catalog or search state.
- */
-export function parseNaturalMatchQuery(sentence: string): ParsedMatchQuery {
-  const programNames: string[] = [];
-  const campusAreas = new Set<string>();
-  for (const u of universities.values()) {
-    const progs = programsByUniversity.get(u.id) || [];
-    for (const p of progs) {
-      if (p.name) programNames.push(p.name);
-    }
-    const parts = String(u.campus_location || "")
-      .split(",")
-      .map((s) => s.trim())
-      .filter((s) => s && !/^metro manila$/i.test(s));
-    if (parts.length >= 2) {
-      campusAreas.add(parts[parts.length - 2]);
-    }
-  }
-  return parseMatchSentence(sentence, {
-    programNames,
-    campusAreas: [...campusAreas],
-  });
 }
 

@@ -73,11 +73,6 @@ const state = {
     result: null,
     error: "",
     loading: false,
-    nlpQuery: "",
-    nlpOpen: false,
-    nlpParsed: null,
-    nlpError: "",
-    nlpLoading: false,
   },
 };
 let renderVersion = 0,
@@ -194,13 +189,6 @@ function liveCatalogApi(path, params = {}) {
       params.weights ? String(params.weights) : null,
       Number(params.limit || 20),
     );
-  }
-
-  if (path === "/api/nlp/parse-match") {
-    if (typeof live.parseMatchQuery === "function") {
-      return live.parseMatchQuery(live.records, String(params.q || params.query || ""));
-    }
-    return null;
   }
 
   return null;
@@ -1519,87 +1507,9 @@ function updateRecommendOutput() {
   if (submit) submit.disabled = Boolean(state.recommend.loading);
 }
 
-const NLP_SAMPLE_PROMPTS = [
-  "Private school in Malate for Computer Science under 80k per sem",
-  "Free tuition nursing near Ermita",
-  "Gusto ko ng Civil Engineering malapit sa Sta. Mesa",
-];
-
-function renderNlpFeedback(rec) {
-  if (rec.nlpError) {
-    return `<p class="nlp-feedback nlp-feedback-error" role="alert">${e(rec.nlpError)}</p>`;
-  }
-  if (!rec.nlpParsed) return "";
-  if (!rec.nlpParsed.hasMatches) {
-    return `<p class="nlp-feedback nlp-feedback-empty">${e(rec.nlpParsed.summary)}</p>`;
-  }
-  return `<div class="nlp-feedback nlp-feedback-ok" aria-live="polite">
-    <p class="nlp-feedback-title">Detected from your sentence — edit any field below:</p>
-    <ul class="nlp-entity-list">
-      ${rec.nlpParsed.entities
-        .map(
-          (ent) =>
-            `<li class="nlp-entity-item"><strong>${e(ent.label)}:</strong> <span>${e(ent.value)}</span> <em class="nlp-entity-trigger">from “${e(ent.matchedPhrase)}”</em></li>`,
-        )
-        .join("")}
-    </ul>
-  </div>`;
-}
-
-async function runNlpParse(autoMatch = true) {
-  const rec = state.recommend;
-  const inputEl = $("#rec-nlp-input");
-  const sentence = (inputEl ? inputEl.value : rec.nlpQuery || "").trim();
-  rec.nlpQuery = sentence;
-  rec.nlpOpen = true;
-  if (!sentence) {
-    rec.nlpError =
-      "Type a short sentence describing your preferred degree, Manila area, school type, or budget.";
-    rec.nlpParsed = null;
-    const feedback = $("#nlp-feedback");
-    if (feedback) feedback.innerHTML = renderNlpFeedback(rec);
-    return;
-  }
-  rec.nlpLoading = true;
-  rec.nlpError = "";
-  const parseBtn = $(".nlp-parse-btn");
-  if (parseBtn) parseBtn.disabled = true;
-  try {
-    const parsed = await api("/api/nlp/parse-match", { q: sentence });
-    rec.nlpParsed = parsed;
-    rec.nlpLoading = false;
-    if (!parsed || !parsed.hasMatches) {
-      renderRecommend();
-      return;
-    }
-    const p = parsed.preferences || {};
-    rec.program = p.program || "";
-    rec.city = p.city || "";
-    rec.sector = p.sector || "";
-    rec.budget =
-      p.budget !== null && p.budget !== undefined ? String(p.budget) : "";
-    rec.budgetBasis = p.budget_basis || "semester";
-    renderRecommend();
-    if (autoMatch) {
-      await runRecommendation(true);
-    } else {
-      toast("Filters filled from your description. Review and click Find my matches.");
-    }
-  } catch (err) {
-    rec.nlpLoading = false;
-    rec.nlpError = err?.message || "Could not interpret your description.";
-    rec.nlpParsed = null;
-    const feedback = $("#nlp-feedback");
-    if (feedback) feedback.innerHTML = renderNlpFeedback(rec);
-    if (parseBtn) parseBtn.disabled = false;
-  }
-}
-
 function renderRecommend() {
   const rec = state.recommend;
   const locations = getMatchLocations();
-  const hasSelectedCityInList =
-    !rec.city || locations.some((loc) => loc.value === rec.city);
   const weightInput = (name, label) => `<label class="weight-field"><span>${e(label)}</span><input id="rec-weight-${e(name)}" type="number" min="0" max="100" step="5" value="${Math.round(Number(rec.weights[name] || 0) * 100)}" aria-label="${e(label)} weight in percent"><span class="weight-unit">%</span></label>`;
   $("#results").innerHTML = `<div class="recommend-layout">
     <form class="recommend-form" id="recommend-form" novalidate>
@@ -1607,27 +1517,8 @@ function renderRecommend() {
         <h3>Your preferences</h3>
         <p>Fill in at least one field. School type and campus area act as strict filters.</p>
       </div>
-      <details class="nlp-panel" id="nlp-panel" ${rec.nlpOpen ? "open" : ""}>
-        <summary><span>Describe in plain language</span><span class="nlp-summary-hint">Optional</span></summary>
-        <div class="nlp-panel-body">
-          <p class="nlp-helper">Write a sentence in English or Taglish to pre-fill the filters below automatically.</p>
-          <label class="sr-only" for="rec-nlp-input">Describe the university and program you want</label>
-          <textarea id="rec-nlp-input" class="nlp-textarea" rows="2" maxlength="500" placeholder="e.g. Private university near Intramuros for computer science under 70k per sem">${e(rec.nlpQuery)}</textarea>
-          <div class="nlp-examples" aria-label="Example descriptions">
-            ${NLP_SAMPLE_PROMPTS.map(
-              (sample) =>
-                `<button type="button" class="nlp-example-btn" data-action="nlp-example" data-value="${e(sample)}">${e(sample)}</button>`,
-            ).join("")}
-          </div>
-          <div class="nlp-actions">
-            <button class="button secondary nlp-parse-btn" type="button" data-action="nlp-parse-match" ${rec.nlpLoading ? "disabled" : ""}>${icon("spark")}Interpret &amp; match</button>
-            <button class="nlp-fill-only-btn" type="button" data-action="nlp-fill-only" ${rec.nlpLoading ? "disabled" : ""}>Fill filters only</button>
-          </div>
-          <div id="nlp-feedback">${renderNlpFeedback(rec)}</div>
-        </div>
-      </details>
       <label class="recommend-field"><span>Preferred degree or field</span><input id="rec-program" type="search" maxlength="200" autocomplete="off" placeholder="e.g. Computer Science, BSCS, BSIT, Nursing" value="${e(rec.program)}"></label>
-      <label class="recommend-field"><span>Campus area</span><select id="rec-city"><option value="">Any Manila campus</option>${locations.map((loc) => `<option value="${e(loc.value)}" ${loc.value === rec.city ? "selected" : ""}>${e(loc.label)}</option>`).join("")}${!hasSelectedCityInList ? `<option value="${e(rec.city)}" selected>${e(rec.city)}</option>` : ""}</select></label>
+      <label class="recommend-field"><span>Campus area</span><select id="rec-city"><option value="">Any Manila campus</option>${locations.map((loc) => `<option value="${e(loc.value)}" ${loc.value === rec.city ? "selected" : ""}>${e(loc.label)}</option>`).join("")}</select></label>
       <label class="recommend-field"><span>University type</span><select id="rec-sector"><option value="">All universities (no filter)</option><option value="Public" ${rec.sector === "Public" ? "selected" : ""}>Public only (Free tuition via RA 10931)</option><option value="Private" ${rec.sector === "Private" ? "selected" : ""}>Private only</option><option value="Public,Private" ${rec.sector === "Public,Private" ? "selected" : ""}>Both Public &amp; Private</option></select></label>
       <div class="recommend-budget">
         <label class="recommend-field"><span>Budget (PHP)</span><input id="rec-budget" type="number" min="0" max="10000000" step="1000" inputmode="numeric" placeholder="Optional" value="${e(rec.budget)}"></label>
@@ -1651,12 +1542,6 @@ function renderRecommend() {
     </form>
     <div class="recommend-output" aria-live="polite">${recommendationOutput(rec.result, rec.error, rec.loading)}</div>
   </div>`;
-  const nlpPanel = $("#nlp-panel");
-  if (nlpPanel) {
-    nlpPanel.addEventListener("toggle", () => {
-      state.recommend.nlpOpen = nlpPanel.open;
-    });
-  }
   updateWeightSumLabel();
   $("#results").setAttribute("aria-busy", "false");
 }
@@ -2247,23 +2132,6 @@ document.addEventListener("click", (event) => {
       }
       break;
     }
-    case "nlp-parse-match": {
-      runNlpParse(true);
-      break;
-    }
-    case "nlp-fill-only": {
-      runNlpParse(false);
-      break;
-    }
-    case "nlp-example": {
-      const sample = button.dataset.value || "";
-      state.recommend.nlpQuery = sample;
-      state.recommend.nlpOpen = true;
-      const input = $("#rec-nlp-input");
-      if (input) input.value = sample;
-      runNlpParse(true);
-      break;
-    }
     case "recommend-reset": {
       state.recommend = {
         program: "",
@@ -2281,11 +2149,6 @@ document.addEventListener("click", (event) => {
         result: null,
         error: "",
         loading: false,
-        nlpQuery: "",
-        nlpOpen: state.recommend.nlpOpen,
-        nlpParsed: null,
-        nlpError: "",
-        nlpLoading: false,
       };
       renderRecommend();
       break;
@@ -2393,14 +2256,6 @@ document.addEventListener("input", (event) => {
     state.compareOptions.programQuery = event.target.value;
     updateCompareTableOnly();
   }
-  if (event.target.id === "rec-nlp-input") {
-    state.recommend.nlpQuery = event.target.value;
-    if (state.recommend.nlpError) {
-      state.recommend.nlpError = "";
-      const feedback = $("#nlp-feedback");
-      if (feedback) feedback.innerHTML = renderNlpFeedback(state.recommend);
-    }
-  }
   if (
     event.target.id === "rec-budget" ||
     (typeof event.target.id === "string" &&
@@ -2410,16 +2265,6 @@ document.addEventListener("input", (event) => {
   }
 });
 document.addEventListener("keydown", (event) => {
-  if (
-    event.target &&
-    event.target.id === "rec-nlp-input" &&
-    event.key === "Enter" &&
-    !event.shiftKey
-  ) {
-    event.preventDefault();
-    runNlpParse(true);
-    return;
-  }
   if (
     (event.ctrlKey || event.metaKey) &&
     event.key.toLowerCase() === "k" &&

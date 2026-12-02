@@ -48,7 +48,6 @@ import {
   getUniversityDetail,
   initStore,
   loadStructured,
-  parseNaturalMatchQuery,
   queryPrograms,
   queryUniversities,
   rankedRecommendations,
@@ -416,30 +415,6 @@ app.get("/api/recommendations", (req, res, next) => {
     }
     const result = rankedRecommendations(prefs, weights, limit);
     res.json(result);
-  } catch (err) {
-    next(err);
-  }
-});
-
-app.get("/api/nlp/parse-match", (req, res, next) => {
-  try {
-    const q = textQuery(req, "q") || textQuery(req, "query");
-    res.json(parseNaturalMatchQuery(q));
-  } catch (err) {
-    next(err);
-  }
-});
-
-app.post("/api/nlp/parse-match", (req, res, next) => {
-  try {
-    const body = (req.body ?? {}) as Record<string, unknown>;
-    const raw =
-      typeof body.query === "string"
-        ? body.query
-        : typeof body.q === "string"
-          ? body.q
-          : "";
-    res.json(parseNaturalMatchQuery(raw));
   } catch (err) {
     next(err);
   }
