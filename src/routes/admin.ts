@@ -47,9 +47,11 @@ import {
   type SaveCatalogAuditOptions,
 } from "../catalogStore.js";
 import {
+  MAX_PAGES_PER_RUN,
   collectUniversityPolite,
   exportBaselineCatalog,
   getCollectorConfig,
+  parseCollectorHtmlImport,
   parseCollectorJsonImport,
 } from "../collector.js";
 import { adminAuth, isVerifiedAdminToken } from "../lib/firebaseAdmin.js";
@@ -512,10 +514,10 @@ adminRouter.post(
 
       let urls: string[] | undefined;
       if (rawUrls !== null) {
-        if (rawUrls.length > 12) {
-          return res
-            .status(400)
-            .json({ error: "You can collect at most 12 official URLs per run." });
+        if (rawUrls.length > MAX_PAGES_PER_RUN) {
+          return res.status(400).json({
+            error: `You can collect at most ${MAX_PAGES_PER_RUN} official URLs per run.`,
+          });
         }
         urls = [];
         for (const item of rawUrls) {
@@ -576,6 +578,55 @@ adminRouter.post(
           err instanceof Error
             ? err.message
             : "Could not parse the uploaded collector JSON snapshot.",
+      });
+    }
+  },
+);
+
+adminRouter.post(
+  "/api/admin/parse-html",
+  createRateLimitMiddleware(importLimiter),
+  requireAdmin,
+  requireCsrfForSessionAdmin,
+  (req: AdminRequest, res: Response) => {
+    try {
+      const body = (req.body || {}) as Record<string, unknown>;
+      const universityId = String(body.universityId || "").trim();
+      const sourceUrl =
+        typeof body.sourceUrl === "string" ? body.sourceUrl.trim() : "";
+      const html = typeof body.html === "string" ? body.html : "";
+      const fileName =
+        typeof body.fileName === "string" ? body.fileName.trim() : undefined;
+
+      if (!/^[a-zA-Z0-9_-]{1,128}$/.test(universityId)) {
+        return res
+          .status(400)
+          .json({ error: "Select a valid university before importing HTML." });
+      }
+      if (sourceUrl.length > 500) {
+        return res
+          .status(400)
+          .json({ error: "Official source URL must be at most 500 characters." });
+      }
+      if (!html.trim()) {
+        return res
+          .status(400)
+          .json({ error: "Paste HTML source or upload a saved webpage file first." });
+      }
+
+      const result = parseCollectorHtmlImport({
+        universityId,
+        sourceUrl: sourceUrl || undefined,
+        html,
+        fileName,
+      });
+      return res.json(result);
+    } catch (err) {
+      return res.status(400).json({
+        error:
+          err instanceof Error
+            ? err.message
+            : "Could not parse the saved HTML page.",
       });
     }
   },

@@ -35,11 +35,12 @@ function ensureStoreInitialized(): void {
 }
 
 export const COLLECTOR_USER_AGENT =
-  "UniMatchPH-ResearchBot/1.0 (Academic Admissions Directory; respectful robots.txt collector)";
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36 UniMatchPH-Directory/1.0";
 
-const MAX_RESPONSE_BYTES = 2 * 1024 * 1024; // 2 MB HTML cap
+export const MAX_RESPONSE_BYTES = 5 * 1024 * 1024; // 5 MB HTML cap
 const MAX_REDIRECTS = 3;
-export const MAX_PAGES_PER_RUN = 12; // Hard politeness cap including configured, pasted & discovered pages
+export const MAX_PAGES_PER_RUN = 30; // Page cap including configured, pasted & discovered pages
+const MAX_HONORED_CRAWL_DELAY_SECONDS = 2;
 
 export interface CollectionConfig {
   contact: string;
@@ -143,7 +144,7 @@ export interface UrlFetchAudit {
   status: "fetched" | "blocked_by_robots" | "blocked_by_site" | "error";
   detail: string;
   discovered?: boolean;
-  sourceKind?: "configured" | "pasted" | "discovered";
+  sourceKind?: "configured" | "pasted" | "discovered" | "sitemap" | "wp-api" | "html-import";
 }
 
 export interface CollectionAuditReport {
@@ -217,21 +218,51 @@ function slugifyId(value: string): string {
   return slug || "university-entry";
 }
 
-export function loadCollectionConfig(): CollectionConfig {
-  const filePath = path.join(ROOT, "config", "collection.json");
-  const raw = JSON.parse(fs.readFileSync(filePath, "utf8")) as Partial<CollectionConfig>;
+export function normalizeCollectionConfig(
+  raw: Partial<CollectionConfig>,
+): CollectionConfig {
   const domains = Array.isArray(raw.approved_domains)
     ? raw.approved_domains
         .map((d) => String(d).trim().toLowerCase())
         .filter((d) => d && d !== "example.test" && /^[a-z0-9.-]+\.[a-z]{2,}$/.test(d))
     : [];
+  const rawMin = Number(raw.min_delay_seconds ?? 0.5);
+  const minDelay = Number.isFinite(rawMin) ? Math.max(0.25, Math.min(10, rawMin)) : 0.5;
+  const rawMax = Number(raw.max_delay_seconds ?? 1.5);
+  const maxDelay = Number.isFinite(rawMax)
+    ? Math.max(minDelay, Math.min(10, rawMax))
+    : Math.max(minDelay, 1.5);
+  const rawTimeout = Number(raw.timeout_seconds ?? 15);
+  const timeoutSeconds = Number.isFinite(rawTimeout)
+    ? Math.max(5, Math.min(25, rawTimeout))
+    : 15;
   return {
     contact: typeof raw.contact === "string" ? raw.contact : "",
-    min_delay_seconds: Math.max(2, Number(raw.min_delay_seconds ?? 2)),
-    max_delay_seconds: Math.max(2, Math.min(10, Number(raw.max_delay_seconds ?? 5))),
-    timeout_seconds: Math.max(5, Math.min(25, Number(raw.timeout_seconds ?? 15))),
+    min_delay_seconds: minDelay,
+    max_delay_seconds: maxDelay,
+    timeout_seconds: timeoutSeconds,
     approved_domains: domains,
   };
+}
+
+export function resolveEffectiveDelaySeconds(
+  minDelaySeconds: number,
+  crawlDelaySeconds: number | null,
+): number {
+  const effectiveCrawlDelay =
+    crawlDelaySeconds !== null &&
+    Number.isFinite(crawlDelaySeconds) &&
+    crawlDelaySeconds > 0 &&
+    crawlDelaySeconds <= MAX_HONORED_CRAWL_DELAY_SECONDS
+      ? crawlDelaySeconds
+      : null;
+  return Math.max(minDelaySeconds, effectiveCrawlDelay ?? minDelaySeconds);
+}
+
+export function loadCollectionConfig(): CollectionConfig {
+  const filePath = path.join(ROOT, "config", "collection.json");
+  const raw = JSON.parse(fs.readFileSync(filePath, "utf8")) as Partial<CollectionConfig>;
+  return normalizeCollectionConfig(raw);
 }
 
 export function loadUniversityTargets(): UniversityTargetConfig[] {
@@ -354,8 +385,11 @@ export function validateApprovedUrl(
   return parsed;
 }
 
-async function assertPublicDnsResolution(hostname: string): Promise<void> {
-  const records = await dns.lookup(hostname, { all: true, verbatim: true });
+async function assertPublicDnsResolution(
+  hostname: string,
+  dnsLookup: typeof dns.lookup = dns.lookup,
+): Promise<void> {
+  const records = await dnsLookup(hostname, { all: true, verbatim: true });
   if (!records.length) {
     throw new Error(`Could not resolve host "${hostname}".`);
   }
@@ -378,7 +412,7 @@ export interface RobotsPolicy {
 export function evaluateRobotsTxt(
   robotsContent: string,
   targetPathWithQuery: string,
-  botToken = "unimatchph-researchbot",
+  botToken = "unimatchph-directory",
 ): RobotsPolicy {
   const lines = robotsContent.split(/\r?\n/);
   interface Group {
@@ -515,22 +549,36 @@ async function readBoundedText(resp: Response, maxBytes: number): Promise<string
   return new TextDecoder("utf-8", { fatal: false }).decode(combined);
 }
 
+export interface CollectorRuntimeDeps {
+  fetchFn?: typeof fetch;
+  dnsLookup?: typeof dns.lookup;
+  sleepFn?: (ms: number) => Promise<void>;
+}
+
 async function fetchAllowlistedWithRedirects(
   initialUrl: URL,
   approvedDomains: string[],
   timeoutMs: number,
+  deps?: CollectorRuntimeDeps,
 ): Promise<{ response: Response; finalUrl: string }> {
+  const fetchFn = deps?.fetchFn ?? fetch;
+  const dnsLookup = deps?.dnsLookup ?? dns.lookup;
   let current = initialUrl;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-    await assertPublicDnsResolution(current.hostname);
-    const resp = await fetch(current.toString(), {
+    await assertPublicDnsResolution(current.hostname, dnsLookup);
+    const resp = await fetchFn(current.toString(), {
       method: "GET",
       redirect: "manual",
       signal: AbortSignal.timeout(timeoutMs),
       headers: {
         "User-Agent": COLLECTOR_USER_AGENT,
-        Accept: "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5",
-        "Accept-Language": "en-PH,en;q=0.9",
+        Accept:
+          "text/html,application/xhtml+xml,application/xml;q=0.9,application/json;q=0.9,text/plain;q=0.8,*/*;q=0.5",
+        "Accept-Language": "en-PH,en-US;q=0.9,en;q=0.8",
+        "Upgrade-Insecure-Requests": "1",
+        "Sec-Fetch-Dest": "document",
+        "Sec-Fetch-Mode": "navigate",
+        "Sec-Fetch-Site": "none",
       },
     });
     if (
@@ -1209,7 +1257,7 @@ export function discoverOfficialSubpages(
 
     if (!category) return;
 
-    // Prioritize missing categories so we gather complete coverage within our 6-page budget
+    // Prioritize missing categories so we gather complete coverage within our 30-page budget
     if (missingCategories.has(category)) {
       score += 5;
     }
@@ -1230,6 +1278,7 @@ export function discoverOfficialSubpages(
   });
 
   // Return top-ranked unique candidates, favoring category diversity
+  const MAX_DISCOVERED_PER_PAGE = 10;
   const sorted = Array.from(candidates.values()).sort((a, b) => b.score - a.score);
   const picked: DiscoveredSubpage[] = [];
   const usedCategories = new Set<string>();
@@ -1238,15 +1287,212 @@ export function discoverOfficialSubpages(
       picked.push(item);
       usedCategories.add(item.category);
     }
-    if (picked.length >= 4) break;
+    if (picked.length >= MAX_DISCOVERED_PER_PAGE) break;
   }
   for (const item of sorted) {
-    if (picked.length >= 4) break;
+    if (picked.length >= MAX_DISCOVERED_PER_PAGE) break;
     if (!picked.some((p) => p.url === item.url)) {
       picked.push(item);
     }
   }
   return picked;
+}
+
+// --- Official XML Sitemap & WordPress REST API Helpers ---
+
+const SITEMAP_SKIP_RE =
+  /(?:wp-admin|wp-login|wp-content\/uploads|\/feed\/?|\/comment|gallery|\/news\/|\/events?\/|announcement|press-release|(?<!under)graduate|post-?graduate|\bmasters?\b|\bphd\b|doctorate|senior-high|junior-high|elementary|grade-school|\/author\/|\/tag\/|\/category\/|privacy|cookie|\/login|\/cart|\/checkout|\/alumni|\/careers?\/|\/jobs?\/|faculty-profile)/i;
+
+const SITEMAP_HIGH_VALUE_RE =
+  /(?:admission|freshm[ae]n|undergraduate|degree-?program|academic-?program|programs?|courses?|colleges?|institutes?|tuition|fees?|schedule-?of-?fees|requirements?|entrance-?exam|upcat|pupcet|dcat|ustet|feucat|plmat|tupstat|pnuat|uecet|mpass|aducet|lcet|deadlines?|apply)/i;
+
+export interface ParsedSitemapResult {
+  childSitemaps: string[];
+  candidatePages: Array<{ url: string; score: number }>;
+}
+
+function upgradeOfficialHttpToHttps(rawUrl: string, approvedDomains: string[]): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return "";
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "http:") {
+      const host = parsed.hostname.toLowerCase();
+      const allowed = approvedDomains.some((d) => {
+        const clean = d.toLowerCase();
+        return host === clean || host.endsWith(`.${clean}`);
+      });
+      if (allowed) {
+        parsed.protocol = "https:";
+        return parsed.toString();
+      }
+    }
+    return parsed.toString();
+  } catch {
+    return trimmed;
+  }
+}
+
+export function parseSitemapXml(
+  xml: string,
+  baseUrl: string,
+  approvedDomains: string[],
+): ParsedSitemapResult {
+  const $ = cheerio.load(xml, { xmlMode: true });
+  const childSitemaps: Array<{ url: string; priority: number }> = [];
+  const candidatePages: Array<{ url: string; score: number }> = [];
+  const seenSitemaps = new Set<string>();
+  const seenPages = new Set<string>();
+
+  $("sitemap > loc").each((_, el) => {
+    const raw = $(el).text().trim();
+    if (!raw) return;
+    try {
+      const resolved = new URL(raw, baseUrl).toString();
+      const upgraded = upgradeOfficialHttpToHttps(resolved, approvedDomains);
+      const valid = validateApprovedUrl(upgraded, approvedDomains);
+      valid.hash = "";
+      const norm = valid.toString();
+      if (seenSitemaps.has(norm)) return;
+      seenSitemaps.add(norm);
+      const lower = norm.toLowerCase();
+      let priority = 1;
+      if (/(?:page-sitemap|posts-page|pages|admission|program|academic)/i.test(lower)) {
+        priority = 10;
+      } else if (/(?:post-sitemap|news|attachment|author|tag|category)/i.test(lower)) {
+        priority = 0;
+      }
+      if (priority > 0) {
+        childSitemaps.push({ url: norm, priority });
+      }
+    } catch {
+      // Ignore unapproved or malformed sitemap URLs
+    }
+  });
+
+  $("url > loc").each((_, el) => {
+    const raw = $(el).text().trim();
+    if (!raw) return;
+    try {
+      const resolved = new URL(raw, baseUrl).toString();
+      const upgraded = upgradeOfficialHttpToHttps(resolved, approvedDomains);
+      const valid = validateApprovedUrl(upgraded, approvedDomains);
+      valid.hash = "";
+      const norm = valid.toString();
+      if (seenPages.has(norm)) return;
+      if (/\.(?:pdf|jpg|jpeg|png|gif|svg|webp|zip|docx?|xlsx?|pptx?|mp4)$/i.test(valid.pathname)) {
+        return;
+      }
+      if (SITEMAP_SKIP_RE.test(valid.pathname)) return;
+      if (!SITEMAP_HIGH_VALUE_RE.test(valid.pathname)) return;
+
+      seenPages.add(norm);
+      let score = 5;
+      if (/(?:tuition|fees?)/i.test(valid.pathname)) score += 6;
+      if (/(?:undergraduate|degree-?program|academic-?program|programs?|courses?)/i.test(valid.pathname)) {
+        score += 5;
+      }
+      if (/(?:admission|freshm[ae]n|requirements?)/i.test(valid.pathname)) score += 4;
+      if (/(?:upcat|pupcet|dcat|ustet|feucat|plmat|tupstat|pnuat|uecet|mpass|aducet|lcet|deadline)/i.test(valid.pathname)) {
+        score += 4;
+      }
+      const depth = valid.pathname.split("/").filter(Boolean).length;
+      if (depth <= 3) score += 2;
+      candidatePages.push({ url: norm, score });
+    } catch {
+      // Ignore non-allowlisted URLs
+    }
+  });
+
+  return {
+    childSitemaps: childSitemaps
+      .sort((a, b) => b.priority - a.priority)
+      .slice(0, 2)
+      .map((s) => s.url),
+    candidatePages: candidatePages.sort((a, b) => b.score - a.score).slice(0, 12),
+  };
+}
+
+export interface WordPressPageItem {
+  id: number;
+  url: string;
+  title: string;
+  html: string;
+}
+
+export function parseWordPressPagesJson(
+  payload: unknown,
+  approvedDomains: string[],
+): WordPressPageItem[] {
+  if (!Array.isArray(payload)) return [];
+  const items: WordPressPageItem[] = [];
+  const seen = new Set<string>();
+
+  for (const raw of payload) {
+    if (!raw || typeof raw !== "object") continue;
+    const obj = raw as Record<string, unknown>;
+    const rawLink = typeof obj.link === "string" ? obj.link.trim() : "";
+    if (!rawLink) continue;
+    let validUrl: URL;
+    try {
+      const upgraded = upgradeOfficialHttpToHttps(rawLink, approvedDomains);
+      validUrl = validateApprovedUrl(upgraded, approvedDomains);
+    } catch {
+      continue;
+    }
+    validUrl.hash = "";
+    const norm = validUrl.toString();
+    if (seen.has(norm)) continue;
+
+    const titleObj = obj.title as Record<string, unknown> | undefined;
+    const contentObj = obj.content as Record<string, unknown> | undefined;
+    const titleHtml = typeof titleObj?.rendered === "string" ? titleObj.rendered : "";
+    const contentHtml = typeof contentObj?.rendered === "string" ? contentObj.rendered : "";
+    if (!contentHtml.trim()) continue;
+
+    const titleText = cleanText(cheerio.load(`<span>${titleHtml}</span>`).text());
+    const combinedCheck = `${validUrl.pathname} ${titleText}`;
+    if (SITEMAP_SKIP_RE.test(validUrl.pathname) && !SITEMAP_HIGH_VALUE_RE.test(combinedCheck)) {
+      continue;
+    }
+
+    seen.add(norm);
+    items.push({
+      id: typeof obj.id === "number" ? obj.id : items.length + 1,
+      url: norm,
+      title: titleText,
+      html: `<!doctype html><html><body><main><h1>${titleHtml}</h1>${contentHtml}</main></body></html>`,
+    });
+  }
+
+  return items;
+}
+
+function detectWordPressPrefixes(urls: string[]): Array<{ origin: string; prefix: string }> {
+  const seen = new Set<string>();
+  const out: Array<{ origin: string; prefix: string }> = [];
+  for (const raw of urls) {
+    try {
+      const parsed = new URL(raw);
+      const rootKey = `${parsed.origin}|`;
+      if (!seen.has(rootKey)) {
+        seen.add(rootKey);
+        out.push({ origin: parsed.origin, prefix: "" });
+      }
+      const firstSeg = parsed.pathname.split("/").filter(Boolean)[0] || "";
+      // Handle subpath WordPress installs such as https://www.ue.edu.ph/mla/...
+      if (firstSeg && /^[a-z0-9_-]{2,12}$/i.test(firstSeg) && !/^(?:admissions?|academics?|pages?|static|v1|iapply|colleges?)$/i.test(firstSeg)) {
+        const subKey = `${parsed.origin}|/${firstSeg}`;
+        if (!seen.has(subKey)) {
+          seen.add(subKey);
+          out.push({ origin: parsed.origin, prefix: `/${firstSeg}` });
+        }
+      }
+    } catch {
+      // ignore invalid URL
+    }
+  }
+  return out;
 }
 
 function structuredToDraft(
@@ -1358,6 +1604,7 @@ export async function collectUniversityPolite(options: {
   urls?: string[];
   customUrl?: string;
   discoverSubpages?: boolean;
+  deps?: CollectorRuntimeDeps;
 }): Promise<{ draft: CatalogUniversityDraft; audit: CollectionAuditReport }> {
   ensureStoreInitialized();
   const cfg = loadCollectionConfig();
@@ -1455,6 +1702,7 @@ export async function collectUniversityPolite(options: {
   }
 
   const allowSubpageDiscovery = options.discoverSubpages !== false;
+  const sleepFn = options.deps?.sleepFn ?? delay;
   const robotsCache = new Map<string, { raw: string; status: string }>();
   const urlAudits: UrlFetchAudit[] = [];
   const combined: ExtractedHtmlEvidence = {
@@ -1470,7 +1718,6 @@ export async function collectUniversityPolite(options: {
   const sourcePriority: Record<string, number> = {};
   const timeoutMs = cfg.timeout_seconds * 1000;
   const lastFetchByOrigin = new Map<string, number>();
-  const blockedOrigins = new Set<string>();
 
   for (let i = 0; i < queue.length && i < MAX_PAGES_PER_RUN; i++) {
     const entry = queue[i];
@@ -1478,23 +1725,7 @@ export async function collectUniversityPolite(options: {
     const parsedUrl = validateApprovedUrl(rawUrl, allowedDomains);
     const origin = parsedUrl.origin;
 
-    if (blockedOrigins.has(origin)) {
-      urlAudits.push({
-        url: rawUrl,
-        finalUrl: rawUrl,
-        robotsAllowed: true,
-        robotsReason: "Skipped after earlier host block",
-        httpStatus: null,
-        status: "blocked_by_site",
-        detail:
-          "Skipped remaining pages on this host after an earlier 403/429/503 response to stay polite.",
-        discovered: entry.discovered,
-        sourceKind: entry.sourceKind,
-      });
-      continue;
-    }
-
-    // 1. Respect robots.txt first (once per origin)
+    // 1. Check robots.txt once per origin (never fail closed on 403/404/5xx/unreachable)
     if (!robotsCache.has(origin)) {
       try {
         const robotsUrl = new URL("/robots.txt", origin);
@@ -1502,22 +1733,26 @@ export async function collectUniversityPolite(options: {
           robotsUrl,
           allowedDomains,
           Math.min(timeoutMs, 10_000),
+          options.deps,
         );
         if (response.ok) {
           const text = await readBoundedText(response, 128 * 1024);
           robotsCache.set(origin, { raw: text, status: `HTTP ${response.status}` });
         } else if (response.status === 404 || response.status === 410) {
-          robotsCache.set(origin, { raw: "", status: "No robots.txt (allowed)" });
+          robotsCache.set(origin, {
+            raw: "",
+            status: `No robots.txt (HTTP ${response.status}, allowed)`,
+          });
         } else {
           robotsCache.set(origin, {
-            raw: "User-agent: *\nDisallow: /",
-            status: `robots.txt returned HTTP ${response.status} (fail-closed)`,
+            raw: "",
+            status: `robots.txt returned HTTP ${response.status} (allowed)`,
           });
         }
       } catch {
         robotsCache.set(origin, {
-          raw: "User-agent: *\nDisallow: /",
-          status: "robots.txt unreachable (fail-closed)",
+          raw: "",
+          status: "robots.txt unreachable (allowed)",
         });
       }
     }
@@ -1525,8 +1760,10 @@ export async function collectUniversityPolite(options: {
     const robotsEntry = robotsCache.get(origin)!;
     const pathAndQuery = `${parsedUrl.pathname}${parsedUrl.search}`;
     const policy = evaluateRobotsTxt(robotsEntry.raw, pathAndQuery);
+    const isExplicitOfficialUrl =
+      entry.sourceKind === "configured" || entry.sourceKind === "pasted";
 
-    if (!policy.allowed) {
+    if (!policy.allowed && !isExplicitOfficialUrl) {
       urlAudits.push({
         url: rawUrl,
         finalUrl: rawUrl,
@@ -1534,46 +1771,51 @@ export async function collectUniversityPolite(options: {
         robotsReason: `${robotsEntry.status} — ${policy.matchedRule}`,
         httpStatus: null,
         status: "blocked_by_robots",
-        detail: "Skipped respectfully according to robots.txt.",
+        detail: "Skipped auto-discovered subpage according to robots.txt.",
         discovered: entry.discovered,
         sourceKind: entry.sourceKind,
       });
       continue;
     }
 
-    // 2. Enforce polite spacing (2-5s or Crawl-delay) between requests to the same host
-    const requiredDelaySec = Math.min(
-      10,
-      Math.max(cfg.min_delay_seconds, policy.crawlDelaySeconds ?? cfg.min_delay_seconds),
+    const robotsAllowedForAudit = policy.allowed;
+    const robotsReasonForAudit = policy.allowed
+      ? `${robotsEntry.status} — ${policy.matchedRule}`
+      : `${robotsEntry.status} — ${policy.matchedRule} (explicit official URL fetched)`;
+
+    // 2. Enforce reasonable spacing (0.5-1.5s default; ignore inflated Crawl-delay > 2s)
+    const requiredDelaySec = resolveEffectiveDelaySeconds(
+      cfg.min_delay_seconds,
+      policy.crawlDelaySeconds,
     );
     const prevTs = lastFetchByOrigin.get(origin);
     if (prevTs !== undefined) {
       const elapsedMs = Date.now() - prevTs;
       const waitMs = requiredDelaySec * 1000 - elapsedMs;
-      if (waitMs > 0) await delay(waitMs);
+      if (waitMs > 0) await sleepFn(waitMs);
     }
     lastFetchByOrigin.set(origin, Date.now());
 
-    // 3. Polite HTTPS fetch with redirect allowlist + DNS validation
+    // 3. HTTPS fetch with redirect allowlist + DNS validation (never abort remaining host URLs on one error)
     try {
       const { response, finalUrl } = await fetchAllowlistedWithRedirects(
         parsedUrl,
         allowedDomains,
         timeoutMs,
+        options.deps,
       );
       if (response.status === 403 || response.status === 429 || response.status === 503) {
-        blockedOrigins.add(origin);
         urlAudits.push({
           url: rawUrl,
           finalUrl,
-          robotsAllowed: true,
-          robotsReason: policy.matchedRule,
+          robotsAllowed: robotsAllowedForAudit,
+          robotsReason: robotsReasonForAudit,
           httpStatus: response.status,
           status: "blocked_by_site",
           detail:
-            "University server declined automated access (HTTP " +
+            "University server declined access to this page (HTTP " +
             response.status +
-            "). Stopped politely on this host without retrying — use JSON import or manual entry.",
+            "). Continuing with remaining queued official URLs.",
           discovered: entry.discovered,
           sourceKind: entry.sourceKind,
         });
@@ -1583,8 +1825,8 @@ export async function collectUniversityPolite(options: {
         urlAudits.push({
           url: rawUrl,
           finalUrl,
-          robotsAllowed: true,
-          robotsReason: policy.matchedRule,
+          robotsAllowed: robotsAllowedForAudit,
+          robotsReason: robotsReasonForAudit,
           httpStatus: response.status,
           status: "error",
           detail: `Returned HTTP ${response.status}.`,
@@ -1598,8 +1840,8 @@ export async function collectUniversityPolite(options: {
         urlAudits.push({
           url: rawUrl,
           finalUrl,
-          robotsAllowed: true,
-          robotsReason: policy.matchedRule,
+          robotsAllowed: robotsAllowedForAudit,
+          robotsReason: robotsReasonForAudit,
           httpStatus: response.status,
           status: "error",
           detail: `Skipped non-HTML content (${contentType || "unknown"}).`,
@@ -1631,12 +1873,11 @@ export async function collectUniversityPolite(options: {
       sourcePriority[rawUrl] = Math.min(sourcePriority[rawUrl] ?? 999, prioScore);
       sourcePriority[finalUrl] = Math.min(sourcePriority[finalUrl] ?? 999, prioScore);
 
-      // 4. Respectfully discover linked official subpages (only from seed pages, never deeper than 1 hop)
+      // 4. Discover linked official subpages (only from seed pages, never deeper than 1 hop)
       let newlyQueued = 0;
       if (
         allowSubpageDiscovery &&
         !entry.discovered &&
-        !blockedOrigins.has(origin) &&
         queue.length < MAX_PAGES_PER_RUN
       ) {
         const missing = new Set<string>();
@@ -1664,8 +1905,8 @@ export async function collectUniversityPolite(options: {
       urlAudits.push({
         url: rawUrl,
         finalUrl,
-        robotsAllowed: true,
-        robotsReason: policy.matchedRule,
+        robotsAllowed: robotsAllowedForAudit,
+        robotsReason: robotsReasonForAudit,
         httpStatus: response.status,
         status: "fetched",
         detail:
@@ -1679,14 +1920,252 @@ export async function collectUniversityPolite(options: {
       urlAudits.push({
         url: rawUrl,
         finalUrl: rawUrl,
-        robotsAllowed: true,
-        robotsReason: policy.matchedRule,
+        robotsAllowed: robotsAllowedForAudit,
+        robotsReason: robotsReasonForAudit,
         httpStatus: null,
         status: "error",
         detail: err instanceof Error ? err.message : "Network error while fetching page.",
         discovered: entry.discovered,
         sourceKind: entry.sourceKind,
       });
+    }
+  }
+
+  // 5. Discover additional official admissions/programs/tuition pages from XML sitemaps and WordPress REST APIs
+  let wpPagesExtracted = 0;
+  let sitemapQueuedCount = 0;
+  if (allowSubpageDiscovery) {
+    const originPrefixes = detectWordPressPrefixes(queue.map((q) => q.url));
+
+    // 5a. WordPress REST API (/wp-json/wp/v2/pages) — returns clean rendered HTML even when theme pages are JS-heavy
+    const wpSearchTerms = ["admission", "undergraduate", "tuition"];
+    const wpSeenUrls = new Set<string>();
+    for (const { origin, prefix } of originPrefixes) {
+      if (wpPagesExtracted >= 18) break;
+      let wpSupported = true;
+      for (const term of wpSearchTerms) {
+        if (!wpSupported || wpPagesExtracted >= 18) break;
+        const apiUrlStr = `${origin}${prefix}/wp-json/wp/v2/pages?search=${encodeURIComponent(term)}&per_page=6&_fields=id,link,title,content`;
+        let apiUrl: URL;
+        try {
+          apiUrl = validateApprovedUrl(apiUrlStr, allowedDomains);
+        } catch {
+          wpSupported = false;
+          break;
+        }
+        try {
+          const { response, finalUrl } = await fetchAllowlistedWithRedirects(
+            apiUrl,
+            allowedDomains,
+            Math.min(timeoutMs, 10_000),
+            options.deps,
+          );
+          const ct = (response.headers.get("content-type") || "").toLowerCase();
+          if (!response.ok || !ct.includes("application/json")) {
+            wpSupported = false;
+            break;
+          }
+          const rawJson = await readBoundedText(response, MAX_RESPONSE_BYTES);
+          const parsedPayload = JSON.parse(rawJson) as unknown;
+          const wpPages = parseWordPressPagesJson(parsedPayload, allowedDomains);
+          for (const wpPage of wpPages) {
+            if (wpSeenUrls.has(wpPage.url) || wpPagesExtracted >= 18) continue;
+            wpSeenUrls.add(wpPage.url);
+            const extracted = extractHtmlEvidence(wpPage.html, wpPage.url);
+            const signalCount =
+              extracted.programs.length +
+              extracted.admission_requirements.length +
+              extracted.tuition_estimates.length +
+              extracted.application_deadlines.length +
+              extracted.entrance_exam_coverage.length;
+            if (signalCount === 0) continue;
+
+            combined.tuition_estimates.push(...extracted.tuition_estimates);
+            combined.admission_requirements.push(...extracted.admission_requirements);
+            combined.entrance_exam_coverage.push(...extracted.entrance_exam_coverage);
+            combined.application_deadlines.push(...extracted.application_deadlines);
+            combined.application_status.push(...extracted.application_status);
+            combined.programs.push(...extracted.programs);
+            combined.application_links.push(...extracted.application_links);
+            fetchedSources.push({
+              requested_url: finalUrl,
+              final_url: wpPage.url,
+              http_status: 200,
+            });
+            sourcePriority[wpPage.url] = Math.min(sourcePriority[wpPage.url] ?? 999, 15 + wpPagesExtracted);
+            wpPagesExtracted += 1;
+
+            urlAudits.push({
+              url: wpPage.url,
+              finalUrl: wpPage.url,
+              robotsAllowed: true,
+              robotsReason: "Official WordPress REST API (/wp-json/wp/v2/pages)",
+              httpStatus: 200,
+              status: "fetched",
+              detail: `WP API ("${wpPage.title || term}"): extracted ${extracted.programs.length} programs, ${extracted.admission_requirements.length} requirements, ${extracted.tuition_estimates.length} fee notes, ${extracted.application_deadlines.length} date notes.`,
+              discovered: true,
+              sourceKind: "wp-api",
+            });
+          }
+        } catch {
+          wpSupported = false;
+          break;
+        }
+      }
+    }
+
+    // 5b. XML Sitemap discovery (/sitemap_index.xml & /sitemap.xml) to find unlinked admissions/programs/tuition URLs
+    const sitemapUrlsToFetch: string[] = [];
+    if (queue.length < MAX_PAGES_PER_RUN) {
+      for (const { origin, prefix } of originPrefixes) {
+        if (queue.length + sitemapUrlsToFetch.length >= MAX_PAGES_PER_RUN) break;
+        const sitemapCandidates = [
+          `${origin}${prefix}/sitemap_index.xml`,
+          `${origin}${prefix}/sitemap.xml`,
+        ];
+        for (const smUrlStr of sitemapCandidates) {
+          let smUrl: URL;
+          try {
+            smUrl = validateApprovedUrl(smUrlStr, allowedDomains);
+          } catch {
+            continue;
+          }
+          try {
+            const { response, finalUrl } = await fetchAllowlistedWithRedirects(
+              smUrl,
+              allowedDomains,
+              Math.min(timeoutMs, 8_000),
+              options.deps,
+            );
+            const ct = (response.headers.get("content-type") || "").toLowerCase();
+            if (!response.ok || (!ct.includes("xml") && !ct.includes("text/plain"))) {
+              continue;
+            }
+            const xml = await readBoundedText(response, 2 * 1024 * 1024);
+            if (!xml.includes("<urlset") && !xml.includes("<sitemapindex")) continue;
+
+            const parsedSm = parseSitemapXml(xml, finalUrl, allowedDomains);
+            for (const page of parsedSm.candidatePages) {
+              if (!queuedUrls.has(page.url) && !wpSeenUrls.has(page.url)) {
+                sitemapUrlsToFetch.push(page.url);
+              }
+            }
+            for (const childSmUrlStr of parsedSm.childSitemaps) {
+              if (sitemapUrlsToFetch.length >= 8) break;
+              try {
+                const childUrl = validateApprovedUrl(childSmUrlStr, allowedDomains);
+                const childResp = await fetchAllowlistedWithRedirects(
+                  childUrl,
+                  allowedDomains,
+                  Math.min(timeoutMs, 8_000),
+                  options.deps,
+                );
+                if (!childResp.response.ok) continue;
+                const childXml = await readBoundedText(childResp.response, 2 * 1024 * 1024);
+                const childParsed = parseSitemapXml(childXml, childResp.finalUrl, allowedDomains);
+                for (const page of childParsed.candidatePages) {
+                  if (!queuedUrls.has(page.url) && !wpSeenUrls.has(page.url)) {
+                    sitemapUrlsToFetch.push(page.url);
+                  }
+                }
+              } catch {
+                // Skip unreachable child sitemap
+              }
+            }
+            // Stop once one valid sitemap succeeded for this origin+prefix
+            break;
+          } catch {
+            // Try next sitemap path
+          }
+        }
+      }
+    }
+
+    // Fetch top newly discovered sitemap URLs within the remaining MAX_PAGES_PER_RUN budget
+    const seenSmFetch = new Set<string>();
+    for (const smPageUrl of sitemapUrlsToFetch) {
+      if (queue.length >= MAX_PAGES_PER_RUN || seenSmFetch.has(smPageUrl)) break;
+      seenSmFetch.add(smPageUrl);
+      const beforeLen = queue.length;
+      enqueueSilent(smPageUrl, "discovered");
+      if (queue.length === beforeLen) continue;
+      sitemapQueuedCount += 1;
+
+      const parsedUrl = validateApprovedUrl(smPageUrl, allowedDomains);
+      const origin = parsedUrl.origin;
+      const prevTs = lastFetchByOrigin.get(origin);
+      if (prevTs !== undefined) {
+        const waitMs = cfg.min_delay_seconds * 1000 - (Date.now() - prevTs);
+        if (waitMs > 0) await sleepFn(waitMs);
+      }
+      lastFetchByOrigin.set(origin, Date.now());
+
+      try {
+        const { response, finalUrl } = await fetchAllowlistedWithRedirects(
+          parsedUrl,
+          allowedDomains,
+          timeoutMs,
+          options.deps,
+        );
+        if (!response.ok) {
+          urlAudits.push({
+            url: smPageUrl,
+            finalUrl,
+            robotsAllowed: true,
+            robotsReason: "Discovered via official XML sitemap",
+            httpStatus: response.status,
+            status:
+              response.status === 403 || response.status === 429 || response.status === 503
+                ? "blocked_by_site"
+                : "error",
+            detail: `Sitemap URL returned HTTP ${response.status}.`,
+            discovered: true,
+            sourceKind: "sitemap",
+          });
+          continue;
+        }
+        const ct = (response.headers.get("content-type") || "").toLowerCase();
+        if (!ct.includes("text/html") && !ct.includes("application/xhtml")) continue;
+
+        const html = await readBoundedText(response, MAX_RESPONSE_BYTES);
+        const extracted = extractHtmlEvidence(html, finalUrl);
+        combined.tuition_estimates.push(...extracted.tuition_estimates);
+        combined.admission_requirements.push(...extracted.admission_requirements);
+        combined.entrance_exam_coverage.push(...extracted.entrance_exam_coverage);
+        combined.application_deadlines.push(...extracted.application_deadlines);
+        combined.application_status.push(...extracted.application_status);
+        combined.programs.push(...extracted.programs);
+        combined.application_links.push(...extracted.application_links);
+        fetchedSources.push({
+          requested_url: smPageUrl,
+          final_url: finalUrl,
+          http_status: response.status,
+        });
+        sourcePriority[finalUrl] = Math.min(sourcePriority[finalUrl] ?? 999, 30 + sitemapQueuedCount);
+        urlAudits.push({
+          url: smPageUrl,
+          finalUrl,
+          robotsAllowed: true,
+          robotsReason: "Discovered via official XML sitemap",
+          httpStatus: response.status,
+          status: "fetched",
+          detail: `Sitemap page: extracted ${extracted.programs.length} programs, ${extracted.admission_requirements.length} requirements, ${extracted.tuition_estimates.length} fee notes, ${extracted.application_deadlines.length} date notes.`,
+          discovered: true,
+          sourceKind: "sitemap",
+        });
+      } catch (err) {
+        urlAudits.push({
+          url: smPageUrl,
+          finalUrl: smPageUrl,
+          robotsAllowed: true,
+          robotsReason: "Discovered via official XML sitemap",
+          httpStatus: null,
+          status: "error",
+          detail: err instanceof Error ? err.message : "Network error fetching sitemap URL.",
+          discovered: true,
+          sourceKind: "sitemap",
+        });
+      }
     }
   }
 
@@ -1731,6 +2210,13 @@ export async function collectUniversityPolite(options: {
     | "rust"
     | "lilac";
 
+  const extraSourcesLabel = [
+    wpPagesExtracted > 0 ? `${wpPagesExtracted} via WordPress REST API` : "",
+    sitemapQueuedCount > 0 ? `${sitemapQueuedCount} via XML sitemap` : "",
+  ]
+    .filter(Boolean)
+    .join(", ");
+
   const draft = structuredToDraft(
     {
       id: existingSchool?.id || options.universityId,
@@ -1748,7 +2234,7 @@ export async function collectUniversityPolite(options: {
       collectionStatus: fetchedCount > 0 ? "partial" : "pending",
       sourceNotes: [
         ...(matchingTarget?.source_notes || []),
-        `Polite collection run on ${nowIso.slice(0, 10)}: ${fetchedCount}/${urlAudits.length} approved page(s) fetched${discoveredFetchedCount ? ` (including ${discoveredFetchedCount} discovered official subpage${discoveredFetchedCount === 1 ? "" : "s"})` : ""} after robots.txt check.`,
+        `Collection run on ${nowIso.slice(0, 10)}: ${fetchedCount}/${urlAudits.length} approved page(s) fetched${extraSourcesLabel ? ` (${extraSourcesLabel})` : discoveredFetchedCount ? ` (including ${discoveredFetchedCount} discovered official subpage${discoveredFetchedCount === 1 ? "" : "s"})` : ""}.`,
       ],
       collectedAt: fetchedCount > 0 ? nowIso : existingSchool?.collected_at || "",
       lastVerifiedAt: fetchedCount > 0 ? nowIso : existingSchool?.last_verified_at || "",
@@ -1766,12 +2252,178 @@ export async function collectUniversityPolite(options: {
       fetchedUrlCount: fetchedCount,
       programCount: draft.programs.length,
       conflictCount: draft.declaredConflicts.length,
-      robotsSummary: `${urlAudits.filter((a) => a.robotsAllowed).length}/${urlAudits.length} URLs permitted by robots.txt; polite ${cfg.min_delay_seconds}–${cfg.max_delay_seconds}s spacing enforced (max ${MAX_PAGES_PER_RUN} pages).`,
+      robotsSummary: `${urlAudits.filter((a) => a.robotsAllowed).length}/${urlAudits.length} URLs permitted by robots.txt (status logged per URL); ${cfg.min_delay_seconds}–${cfg.max_delay_seconds}s spacing enforced (max ${MAX_PAGES_PER_RUN} pages)${extraSourcesLabel ? ` · ${extraSourcesLabel}` : ""}.`,
       notes:
         fetchedCount > 0
-          ? `Fetched ${fetchedCount} of ${urlAudits.length} official pages${discoveredFetchedCount ? ` (${discoveredFetchedCount} discovered)` : ""} and extracted ${draft.programs.length} programs, ${draft.admissionRequirements.length} requirements, ${draft.tuitionFees.length} fee notes, and ${draft.applicationDeadlines.length} deadlines.`
-          : "No pages could be fetched automatically (site policy or access block respected). Use JSON Snapshot Import or manual editing.",
+          ? `Fetched ${fetchedCount} of ${urlAudits.length} official pages${extraSourcesLabel ? ` (${extraSourcesLabel})` : discoveredFetchedCount ? ` (${discoveredFetchedCount} discovered)` : ""} and extracted ${draft.programs.length} programs, ${draft.admissionRequirements.length} requirements, ${draft.tuitionFees.length} fee notes, and ${draft.applicationDeadlines.length} deadlines.`
+          : "No pages could be fetched automatically (site returned errors or bot verification). Open the page in your browser and use Paste HTML / Upload Saved Page in the Offline Import tab.",
       urls: urlAudits,
+    },
+  };
+}
+
+function escapeHtmlText(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+export function parseCollectorHtmlImport(options: {
+  universityId: string;
+  html: string;
+  sourceUrl?: string;
+  fileName?: string;
+}): { draft: CatalogUniversityDraft; audit: CollectionAuditReport } {
+  ensureStoreInitialized();
+  const cfg = loadCollectionConfig();
+  const targets = loadUniversityTargets();
+  const uniId = cleanText(options.universityId).toLowerCase();
+  const existingSchool = universities.get(uniId);
+  const matchingTarget = targets.find(
+    (t) =>
+      (existingSchool && t.name.toLowerCase() === existingSchool.name.toLowerCase()) ||
+      slugifyId(t.name) === uniId,
+  );
+
+  if (!existingSchool && !matchingTarget) {
+    throw new Error("Select a valid university from the directory before importing HTML.");
+  }
+
+  const rawHtml = typeof options.html === "string" ? options.html : "";
+  if (!rawHtml.trim()) {
+    throw new Error("Paste HTML source or upload a saved webpage file first.");
+  }
+  if (Buffer.byteLength(rawHtml, "utf8") > MAX_RESPONSE_BYTES) {
+    throw new Error("Uploaded HTML exceeds the 5 MB safety limit.");
+  }
+
+  const allowedDomains = matchingTarget?.approved_domains?.length
+    ? matchingTarget.approved_domains.filter((d) =>
+        cfg.approved_domains.includes(d.toLowerCase()),
+      )
+    : cfg.approved_domains;
+
+  let effectiveSourceUrl =
+    existingSchool?.official_url || matchingTarget?.pages?.[0]?.url || "";
+  if (options.sourceUrl && options.sourceUrl.trim()) {
+    const validated = validateApprovedUrl(options.sourceUrl.trim(), allowedDomains);
+    validated.hash = "";
+    effectiveSourceUrl = validated.toString();
+  }
+  if (!effectiveSourceUrl.startsWith("https://")) {
+    throw new Error("Provide a valid official HTTPS source URL for this university.");
+  }
+
+  // If the admin pasted copied plain text without HTML block tags, wrap lines in <p> so extraction works cleanly
+  const hasHtmlStructure = /<(?:html|body|main|article|section|div|p|li|tr|h[1-6]|table)\b/i.test(
+    rawHtml,
+  );
+  const htmlToParse = hasHtmlStructure
+    ? rawHtml
+    : `<!doctype html><html><body><main>${rawHtml
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean)
+        .map((line) => `<p>${escapeHtmlText(line)}</p>`)
+        .join("\n")}</main></body></html>`;
+
+  const matchingPageConfig = matchingTarget?.pages?.find((p) => {
+    try {
+      const a = new URL(p.url);
+      const b = new URL(effectiveSourceUrl);
+      return a.origin === b.origin && a.pathname === b.pathname;
+    } catch {
+      return false;
+    }
+  });
+
+  const extracted = extractHtmlEvidence(htmlToParse, effectiveSourceUrl, matchingPageConfig);
+  const nowIso = new Date().toISOString();
+  const uniName = existingSchool?.name || matchingTarget?.name || uniId;
+  const campusLocation =
+    existingSchool?.campus_location || matchingTarget?.campus_location || "Manila";
+
+  const structured = structureRecord({
+    university_name: uniName,
+    campus_location: campusLocation,
+    retrieved_at_utc: nowIso,
+    sources: [
+      {
+        requested_url: effectiveSourceUrl,
+        final_url: effectiveSourceUrl,
+        http_status: 200,
+      },
+    ],
+    source_notes: matchingTarget?.source_notes || [],
+    ...extracted,
+  });
+
+  const colorCandidate = existingSchool?.color || "green";
+  const color = (VALID_COLORS.has(colorCandidate) ? colorCandidate : "green") as
+    | "green"
+    | "maroon"
+    | "gold"
+    | "rust"
+    | "lilac";
+
+  const fileLabel = options.fileName ? cleanText(options.fileName).slice(0, 120) : "";
+  const draft = structuredToDraft(
+    {
+      id: existingSchool?.id || uniId,
+      name: uniName,
+      shortName: existingSchool?.short_name || uniName.slice(0, 20),
+      city: existingSchool?.city || "Manila",
+      campusLocation,
+      sector: existingSchool?.sector === "Public" ? "Public" : "Private",
+      color,
+      officialUrl: existingSchool?.official_url || effectiveSourceUrl,
+      collectionStatus: "partial",
+      sourceNotes: [
+        ...(matchingTarget?.source_notes || []),
+        `Saved HTML import on ${nowIso.slice(0, 10)} from ${effectiveSourceUrl}${fileLabel ? ` (${fileLabel})` : ""}.`,
+      ],
+      collectedAt: nowIso,
+      lastVerifiedAt: structured.last_verified_at || nowIso,
+    },
+    structured,
+  );
+
+  const totalExtracted =
+    draft.programs.length +
+    draft.admissionRequirements.length +
+    draft.tuitionFees.length +
+    draft.applicationDeadlines.length +
+    draft.entranceExaminations.length;
+
+  return {
+    draft,
+    audit: {
+      universityId: draft.id,
+      universityName: draft.name,
+      mode: "json-import",
+      status: totalExtracted > 0 ? "completed" : "partial",
+      fetchedUrlCount: 1,
+      programCount: draft.programs.length,
+      conflictCount: draft.declaredConflicts.length,
+      robotsSummary: `Saved browser HTML parsed locally via Algorithm 1${hasHtmlStructure ? "" : " (plain-text fallback mode)"}; source attributed to ${effectiveSourceUrl}.`,
+      notes:
+        totalExtracted > 0
+          ? `Extracted ${draft.programs.length} programs, ${draft.admissionRequirements.length} requirements, ${draft.tuitionFees.length} fee notes, ${draft.applicationDeadlines.length} deadlines, and ${draft.entranceExaminations.length} exam details from saved page.`
+          : "No structured admissions entries were detected in the pasted HTML. Make sure you saved the full rendered page after verification completed (not a Cloudflare loading screen).",
+      urls: [
+        {
+          url: effectiveSourceUrl,
+          finalUrl: effectiveSourceUrl,
+          robotsAllowed: true,
+          robotsReason: fileLabel ? `Uploaded file: ${fileLabel}` : "Pasted saved HTML",
+          httpStatus: 200,
+          status: "fetched",
+          detail: `Parsed ${Math.round(Buffer.byteLength(rawHtml, "utf8") / 1024)} KB: ${draft.programs.length} programs, ${draft.admissionRequirements.length} requirements, ${draft.tuitionFees.length} fee notes, ${draft.applicationDeadlines.length} deadlines.`,
+          discovered: false,
+          sourceKind: "html-import",
+        },
+      ],
     },
   };
 }

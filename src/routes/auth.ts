@@ -14,15 +14,11 @@ import {
   enableTotp,
   findUserByEmail,
   findUserByEmailAsync,
-  getPreferences,
   getProfile,
   getTotpState,
   getUser,
-  hasPreferences,
-  recommendationPreferences,
   registerOrVerifyGoogleAccount,
   resetPassword as applyPasswordReset,
-  savePreferences,
   updateProfile,
   verifySecondFactor,
 } from "../accounts.js";
@@ -44,7 +40,7 @@ import {
   normalizeEmail,
   refreshCsrfToken,
 } from "../security.js";
-import { isBootstrappedAdminEmail, rankedRecommendations } from "../store.js";
+import { isBootstrappedAdminEmail } from "../store.js";
 import {
   SlidingFixedWindowLimiter,
   createRateLimitMiddleware,
@@ -147,7 +143,6 @@ function regenerateAndRedirect(
 
 function buildProfileContext(req: Request, res: Response, error?: string | null) {
   const userId = res.locals.currentUser.id as string;
-  const preferences = getPreferences(userId);
   let profileData = null;
   let errMsg = error ?? null;
   try {
@@ -158,50 +153,12 @@ function buildProfileContext(req: Request, res: Response, error?: string | null)
     }
   }
 
-  let recommendations = null;
-  let recommendationGroups = null;
-  if (hasPreferences(preferences) && !errMsg) {
-    recommendations = rankedRecommendations(
-      recommendationPreferences(preferences),
-      preferences.weights,
-      10,
-    );
-    const groups: Array<{
-      university_id: string;
-      university_name: string;
-      short_name: string;
-      campus_location: string;
-      items: Array<Record<string, unknown>>;
-    }> = [];
-    const indexMap = new Map<string, number>();
-    recommendations.items.forEach((item, idx) => {
-      const key = item.university_id || item.university_name;
-      let groupIdx = indexMap.get(key);
-      if (groupIdx === undefined) {
-        groupIdx = groups.length;
-        indexMap.set(key, groupIdx);
-        groups.push({
-          university_id: item.university_id,
-          university_name: item.university_name,
-          short_name: item.short_name,
-          campus_location: item.campus_location,
-          items: [],
-        });
-      }
-      groups[groupIdx].items.push({ ...item, rank: idx + 1 });
-    });
-    recommendationGroups = groups;
-  }
-
   const recoveryCodes = req.session.newRecoveryCodes ?? null;
   delete req.session.newRecoveryCodes;
 
   return {
     title: "My profile",
     profile: profileData,
-    preferences,
-    recommendations,
-    recommendation_groups: recommendationGroups,
     totp: getTotpState(userId),
     totp_setup: req.session.pendingTotpSetup ?? null,
     recovery_codes: recoveryCodes,
@@ -441,7 +398,7 @@ authRouter.post("/register", registerLimitMiddleware, async (req, res) => {
       req.session.sessionVersion = 0;
       pushFlash(
         req,
-        "Your account is ready. Add your preferences below.",
+        "Your account is ready. Manage your account settings below or open Find My Match.",
         "success",
       );
     },
@@ -850,29 +807,6 @@ authRouter.post("/profile", loginRequired, (req, res) => {
         String(req.body?.email ?? ""),
       );
       pushFlash(req, "Profile updated.", "success");
-    } else if (formName === "preferences") {
-      const weights: Record<string, number> = {};
-      for (const criterion of ["program", "location", "sector"]) {
-        const raw = String(req.body?.[`weight_${criterion}`] ?? "").trim();
-        if (raw) {
-          const parsed = Number(raw);
-          if (Number.isNaN(parsed)) {
-            throw new AccountError("Weights must be numbers");
-          }
-          weights[criterion] = parsed / 100;
-        }
-      }
-      savePreferences(user.id, {
-        program: String(req.body?.program ?? ""),
-        city: String(req.body?.city ?? ""),
-        sector: String(req.body?.sector ?? ""),
-        weights,
-      });
-      pushFlash(
-        req,
-        "Preferences saved. Your matches have been refreshed.",
-        "success",
-      );
     } else if (formName === "password") {
       if (
         user.totp_enabled &&

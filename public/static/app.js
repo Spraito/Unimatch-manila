@@ -73,8 +73,24 @@ const state = {
     result: null,
     error: "",
     loading: false,
+    nlp: {
+      open: true,
+      query: "",
+      placeholder:
+        "e.g. Gusto ko ng nursing near Ermita, public lang o free tuition",
+      loading: false,
+      result: null,
+      error: "",
+    },
   },
+  demoEmbedded: false,
 };
+
+const NLP_EXAMPLE_QUERIES = [
+  "Computer science or BSIT near Intramuros under 70k per semester",
+  "Gusto ko ng nursing near Ermita, public lang o free tuition",
+  "Private accountancy or business in Sampaloc, budget 80k per sem",
+];
 let renderVersion = 0,
   searchTimer,
   toastTimer,
@@ -189,6 +205,16 @@ function liveCatalogApi(path, params = {}) {
       params.weights ? String(params.weights) : null,
       Number(params.limit || 20),
     );
+  }
+
+  if (path === "/api/nlp/parse-match") {
+    if (typeof live.parseMatchQuery === "function") {
+      return live.parseMatchQuery(
+        live.records,
+        String(params.q || params.query || ""),
+      );
+    }
+    return null;
   }
 
   return null;
@@ -1521,16 +1547,187 @@ function updateRecommendOutput() {
   if (submit) submit.disabled = Boolean(state.recommend.loading);
 }
 
+function postDemoMessage(payload) {
+  if (!state.demoEmbedded || !window.parent || window.parent === window) return;
+  try {
+    window.parent.postMessage(payload, window.location.origin);
+  } catch {
+    // Ignore cross-frame messaging errors
+  }
+}
+
+function renderNlpFeedback(nlp) {
+  if (!nlp) return "";
+  if (nlp.loading) {
+    return '<div class="nlp-feedback nlp-feedback-empty" role="status">Interpreting your sentence…</div>';
+  }
+  if (nlp.error) {
+    return `<div class="nlp-feedback nlp-feedback-error" role="alert">${e(nlp.error)}</div>`;
+  }
+  if (!nlp.result) return "";
+  if (!nlp.result.hasMatches) {
+    return `<div class="nlp-feedback nlp-feedback-empty" role="status"><p class="nlp-feedback-title">No structured preferences detected</p><p>${e(nlp.result.summary || "Try mentioning a degree (e.g. Nursing, BSCS), campus area (e.g. Intramuros, Sampaloc), school type (public/private), or budget.")}</p></div>`;
+  }
+  const entities = Array.isArray(nlp.result.entities) ? nlp.result.entities : [];
+  return `<div class="nlp-feedback nlp-feedback-ok" role="status">
+    <p class="nlp-feedback-title">${e(nlp.result.summary || "Preferences extracted")}</p>
+    ${
+      entities.length
+        ? `<ul class="nlp-entity-list">${entities
+            .map(
+              (ent) =>
+                `<li class="nlp-entity-item"><strong>${e(ent.label || ent.field)}:</strong> ${e(ent.value)}${
+                  ent.matchedPhrase
+                    ? ` <em class="nlp-entity-trigger">(from “${e(ent.matchedPhrase)}”)</em>`
+                    : ""
+                }</li>`,
+            )
+            .join("")}</ul>`
+        : ""
+    }
+  </div>`;
+}
+
+function updateNlpFeedback() {
+  const slot = $("#nlp-feedback-slot");
+  if (slot) slot.innerHTML = renderNlpFeedback(state.recommend.nlp);
+  const busy = Boolean(state.recommend.nlp.loading);
+  const parseBtn = $(".nlp-parse-btn");
+  const fillBtn = $(".nlp-fill-only-btn");
+  if (parseBtn) parseBtn.disabled = busy;
+  if (fillBtn) fillBtn.disabled = busy;
+}
+
+function applyNlpPreferencesToForm(prefs) {
+  const rec = state.recommend;
+  const locations = getMatchLocations();
+  let matchedCity = "";
+  if (prefs?.city) {
+    const rawCity = String(prefs.city).trim();
+    const found = locations.find(
+      (loc) => loc.value.toLowerCase() === rawCity.toLowerCase(),
+    );
+    matchedCity = found ? found.value : rawCity;
+  }
+
+  rec.program = prefs?.program ? String(prefs.program).trim() : "";
+  rec.city = matchedCity;
+  rec.sector = prefs?.sector ? String(prefs.sector).trim() : "";
+  rec.budget =
+    prefs?.budget !== null &&
+    prefs?.budget !== undefined &&
+    Number.isFinite(Number(prefs.budget))
+      ? String(prefs.budget)
+      : "";
+  rec.budgetBasis = prefs?.budget_basis ? String(prefs.budget_basis) : "semester";
+
+  const progEl = $("#rec-program");
+  if (progEl) progEl.value = rec.program;
+
+  const cityEl = $("#rec-city");
+  if (cityEl) {
+    if (
+      rec.city &&
+      ![...cityEl.options].some((opt) => opt.value === rec.city)
+    ) {
+      const opt = document.createElement("option");
+      opt.value = rec.city;
+      opt.textContent = rec.city;
+      cityEl.appendChild(opt);
+    }
+    cityEl.value = rec.city;
+  }
+
+  const sectorEl = $("#rec-sector");
+  if (sectorEl) sectorEl.value = rec.sector;
+
+  const budgetEl = $("#rec-budget");
+  if (budgetEl) budgetEl.value = rec.budget;
+
+  const basisEl = $("#rec-basis");
+  if (basisEl) basisEl.value = rec.budgetBasis;
+}
+
+async function runNlpParse(autoRunMatch = true) {
+  const nlp = state.recommend.nlp;
+  const input = $("#nlp-query");
+  const rawQuery = (input ? input.value : nlp.query || "").trim();
+  nlp.query = rawQuery;
+  nlp.open = true;
+  const panel = $("#nlp-panel");
+  if (panel && !panel.open) panel.open = true;
+
+  if (!rawQuery) {
+    nlp.result = null;
+    nlp.error =
+      "Type a sentence describing the degree, campus area, school type, or budget you want.";
+    updateNlpFeedback();
+    return;
+  }
+
+  nlp.loading = true;
+  nlp.error = "";
+  nlp.result = null;
+  updateNlpFeedback();
+
+  try {
+    const parsed = await api("/api/nlp/parse-match", { q: rawQuery });
+    nlp.result = parsed;
+    nlp.loading = false;
+    if (parsed && parsed.hasMatches && parsed.preferences) {
+      applyNlpPreferencesToForm(parsed.preferences);
+      updateNlpFeedback();
+      if (autoRunMatch) {
+        await runRecommendation(true);
+      } else {
+        toast("Preferences filled from your sentence.");
+        postDemoMessage({ type: "unimatch-demo:submitted" });
+      }
+    } else {
+      updateNlpFeedback();
+      postDemoMessage({ type: "unimatch-demo:submitted" });
+    }
+  } catch (error) {
+    nlp.loading = false;
+    nlp.error = error?.message || "Unable to interpret your sentence right now.";
+    updateNlpFeedback();
+  }
+}
+
 function renderRecommend() {
   const rec = state.recommend;
   const locations = getMatchLocations();
+  if (
+    rec.city &&
+    !locations.some((loc) => loc.value === rec.city)
+  ) {
+    locations.push({ value: rec.city, label: rec.city });
+  }
   const weightInput = (name, label) => `<label class="weight-field"><span>${e(label)}</span><input id="rec-weight-${e(name)}" type="number" min="0" max="100" step="5" value="${Math.round(Number(rec.weights[name] || 0) * 100)}" aria-label="${e(label)} weight in percent"><span class="weight-unit">%</span></label>`;
   $("#results").innerHTML = `<div class="recommend-layout">
     <form class="recommend-form" id="recommend-form" novalidate>
       <div class="recommend-form-head">
         <h3>Your preferences</h3>
-        <p>Fill in at least one field. School type and campus area act as strict filters.</p>
+        <p>Fill in at least one field, or describe what you want in plain English or Taglish below.</p>
       </div>
+      <details class="nlp-panel" id="nlp-panel" ${rec.nlp.open ? "open" : ""}>
+        <summary>
+          <span>Describe what you want (Natural Language)</span>
+          <span class="nlp-summary-hint">Offline NLP</span>
+        </summary>
+        <div class="nlp-panel-body">
+          <p class="nlp-helper">Type your ideal course, Manila campus area, school type, or tuition budget in English or Taglish.</p>
+          <textarea class="nlp-textarea" id="nlp-query" rows="2" maxlength="500" placeholder="${e(rec.nlp.placeholder)}" aria-label="Describe your ideal university in plain English or Taglish">${e(rec.nlp.query)}</textarea>
+          <div class="nlp-examples" aria-label="Sample natural language queries">
+            ${NLP_EXAMPLE_QUERIES.map((q) => `<button class="nlp-example-btn" type="button" data-action="nlp-example" data-query="${e(q)}">“${e(q)}”</button>`).join("")}
+          </div>
+          <div class="nlp-actions">
+            <button class="button primary nlp-parse-btn" type="button" data-action="nlp-parse-and-match" ${rec.nlp.loading ? "disabled" : ""}>${icon("spark")}Interpret &amp; match</button>
+            <button class="nlp-fill-only-btn" type="button" data-action="nlp-fill-only" ${rec.nlp.loading ? "disabled" : ""}>Fill form only</button>
+          </div>
+          <div id="nlp-feedback-slot" aria-live="polite">${renderNlpFeedback(rec.nlp)}</div>
+        </div>
+      </details>
       <label class="recommend-field"><span>Preferred degree or field</span><input id="rec-program" type="search" maxlength="200" autocomplete="off" placeholder="e.g. Computer Science, BSCS, BSIT, Nursing" value="${e(rec.program)}"></label>
       <label class="recommend-field"><span>Campus area</span><select id="rec-city"><option value="">Any Manila campus</option>${locations.map((loc) => `<option value="${e(loc.value)}" ${loc.value === rec.city ? "selected" : ""}>${e(loc.label)}</option>`).join("")}</select></label>
       <label class="recommend-field"><span>University type</span><select id="rec-sector"><option value="">All universities (no filter)</option><option value="Public" ${rec.sector === "Public" ? "selected" : ""}>Public only (Free tuition via RA 10931)</option><option value="Private" ${rec.sector === "Private" ? "selected" : ""}>Private only</option><option value="Public,Private" ${rec.sector === "Public,Private" ? "selected" : ""}>Both Public &amp; Private</option></select></label>
@@ -1567,6 +1764,12 @@ function renderRecommend() {
     </form>
     <div class="recommend-output" aria-live="polite">${recommendationOutput(rec.result, rec.error, rec.loading)}</div>
   </div>`;
+  const nlpPanel = $("#nlp-panel");
+  if (nlpPanel) {
+    nlpPanel.addEventListener("toggle", () => {
+      state.recommend.nlp.open = nlpPanel.open;
+    });
+  }
   updateWeightSumLabel();
   $("#results").setAttribute("aria-busy", "false");
 }
@@ -1648,6 +1851,7 @@ async function runRecommendation(resetLimit = true) {
   } finally {
     rec.loading = false;
     updateRecommendOutput();
+    postDemoMessage({ type: "unimatch-demo:submitted" });
   }
 }
 
@@ -2161,7 +2365,25 @@ document.addEventListener("click", (event) => {
       }
       break;
     }
+    case "nlp-parse-and-match": {
+      runNlpParse(true);
+      break;
+    }
+    case "nlp-fill-only": {
+      runNlpParse(false);
+      break;
+    }
+    case "nlp-example": {
+      const q = button.dataset.query || "";
+      state.recommend.nlp.query = q;
+      const textarea = $("#nlp-query");
+      if (textarea) textarea.value = q;
+      runNlpParse(true);
+      break;
+    }
     case "recommend-reset": {
+      const keepOpen = state.demoEmbedded || Boolean(state.recommend.nlp.open);
+      const placeholder = state.recommend.nlp.placeholder;
       state.recommend = {
         program: "",
         city: "",
@@ -2178,6 +2400,14 @@ document.addEventListener("click", (event) => {
         result: null,
         error: "",
         loading: false,
+        nlp: {
+          open: keepOpen,
+          query: "",
+          placeholder,
+          loading: false,
+          result: null,
+          error: "",
+        },
       };
       renderRecommend();
       break;
@@ -2250,6 +2480,27 @@ document.addEventListener("submit", (event) => {
   if (event.target.id !== "recommend-form") return;
   event.preventDefault();
   runRecommendation(true);
+});
+
+document.addEventListener("input", (event) => {
+  const target = event.target;
+  if (target instanceof HTMLTextAreaElement && target.id === "nlp-query") {
+    state.recommend.nlp.query = target.value;
+    postDemoMessage({ type: "unimatch-demo:typing" });
+  }
+});
+
+document.addEventListener("keydown", (event) => {
+  const target = event.target;
+  if (
+    target instanceof HTMLTextAreaElement &&
+    target.id === "nlp-query" &&
+    event.key === "Enter" &&
+    !event.shiftKey
+  ) {
+    event.preventDefault();
+    runNlpParse(true);
+  }
 });
 
 $("#search").addEventListener("input", (event) => {
@@ -2364,6 +2615,14 @@ async function initialize() {
       .map((s) => `<option value="${e(s.id)}">${e(s.short_name)}</option>`)
       .join("");
     const params = new URLSearchParams(location.search);
+    if (params.get("embed") === "demo") {
+      state.demoEmbedded = true;
+      document.body.classList.add("demo-embedded");
+      state.recommend.nlp.open = true;
+    }
+    if (params.get("nlp") === "1") {
+      state.recommend.nlp.open = true;
+    }
     const bodyInitialView = document.body.dataset.initialView || "";
     const requestedView =
       params.get("view") || location.hash.slice(1) || bodyInitialView;
@@ -2394,6 +2653,9 @@ async function initialize() {
     $("#sort").value = state.sort;
     controls();
     await render();
+    if (state.demoEmbedded) {
+      postDemoMessage({ type: "unimatch-demo:ready" });
+    }
     if (state.view !== "calendar" && state.view !== "saved") {
       void calendarManager.refreshData();
     }
@@ -2509,5 +2771,74 @@ document.addEventListener(
   },
   true,
 );
+
+window.addEventListener("message", (event) => {
+  if (event.origin !== window.location.origin) return;
+  const msg = event.data;
+  if (!msg || typeof msg !== "object" || typeof msg.type !== "string") return;
+
+  if (msg.type === "unimatch-demo:theme") {
+    const theme = msg.theme === "dark" ? "dark" : "light";
+    document.documentElement.dataset.theme = theme;
+    return;
+  }
+
+  if (msg.type === "unimatch-demo:prepare") {
+    if (state.view !== "recommend") {
+      state.view = "recommend";
+      controls();
+    }
+    state.recommend.nlp.open = true;
+    state.recommend.nlp.query = "";
+    state.recommend.nlp.result = null;
+    state.recommend.nlp.error = "";
+    if (typeof msg.placeholder === "string" && msg.placeholder.trim()) {
+      state.recommend.nlp.placeholder = msg.placeholder.trim();
+    }
+    state.recommend.program = "";
+    state.recommend.city = "";
+    state.recommend.sector = "";
+    state.recommend.budget = "";
+    state.recommend.budgetBasis = "semester";
+    state.recommend.result = null;
+    state.recommend.error = "";
+    renderRecommend();
+    if (msg.focus) {
+      $("#nlp-query")?.focus();
+    }
+    return;
+  }
+
+  if (msg.type === "unimatch-demo:use-sample" && typeof msg.query === "string") {
+    if (state.view !== "recommend") {
+      state.view = "recommend";
+      controls();
+      renderRecommend();
+    }
+    state.recommend.nlp.open = true;
+    state.recommend.nlp.query = msg.query;
+    const panel = $("#nlp-panel");
+    if (panel) panel.open = true;
+    const textarea = $("#nlp-query");
+    if (textarea) textarea.value = msg.query;
+    void runNlpParse(true);
+    return;
+  }
+
+  if (msg.type === "unimatch-demo:reset") {
+    state.recommend.program = "";
+    state.recommend.city = "";
+    state.recommend.sector = "";
+    state.recommend.budget = "";
+    state.recommend.budgetBasis = "semester";
+    state.recommend.result = null;
+    state.recommend.error = "";
+    state.recommend.nlp.open = true;
+    state.recommend.nlp.query = "";
+    state.recommend.nlp.result = null;
+    state.recommend.nlp.error = "";
+    renderRecommend();
+  }
+});
 
 initialize();

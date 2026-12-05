@@ -37,7 +37,7 @@ export function buildCollectorUrlQueue(
   checkedConfiguredUrls: string[],
   pastedRawText: string,
   approvedDomains: string[],
-  maxPages = 12,
+  maxPages = 30,
 ): CollectorUrlQueueResult {
   const seen = new Set<string>();
   const queuedUrls: string[] = [];

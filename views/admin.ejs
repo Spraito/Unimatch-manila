@@ -376,7 +376,7 @@
 
         <label class="admin-checkbox-label">
           <input type="checkbox" id="collector-discover-subpages" checked />
-          <span>Politely follow linked official subpages for degree programs, requirements, deadlines, and tuition (same <code>.edu.ph</code> domain, max 12 pages total, <code>robots.txt</code> checked on every link)</span>
+          <span>Discover official subpages via page links, XML sitemaps (<code>/sitemap.xml</code>), and official WordPress REST APIs (<code>/wp-json/wp/v2/pages</code>) on the same <code>.edu.ph</code> domain (max 30 pages total)</span>
         </label>
 
         <div class="admin-form-footer">
@@ -394,33 +394,77 @@
       <div id="collector-preview-box"></div>
     </section>
 
-    <!-- Tab 4: JSON snapshot import & collection audit history -->
+    <!-- Tab 4: Saved HTML / JSON snapshot import & collection audit history -->
     <section class="account-card admin-panel" data-admin-panel="import" hidden>
-      <span class="account-eyebrow">OFFLINE SNAPSHOTS &amp; AUDIT LOG</span>
-      <h2>Import collector JSON snapshot</h2>
+      <span class="account-eyebrow">SAVED WEBPAGE IMPORT (CLOUDFLARE / JS-HEAVY SITES)</span>
+      <h2>Paste HTML or upload a saved official page</h2>
       <p class="account-lead">
-        When a university site blocks automated requests, renders via heavy JavaScript, or posts fees in PDFs, upload or paste an offline <code>unimatch_ph_raw_data.json</code> export here to structure it with Algorithm 1 and publish it to the catalog.
+        When a university site uses Cloudflare verification (e.g. DLSU, LPU) or heavy JavaScript, open the official <code>.edu.ph</code> page in your browser, save it (<code>Ctrl+S</code> &rarr; Webpage, HTML Only) or copy its page source / text, and run Algorithm 1 extraction locally here.
       </p>
 
       <div class="account-form">
-        <label for="import-json-file">Upload JSON snapshot file (max 2 MB)</label>
-        <input id="import-json-file" type="file" accept=".json,application/json" />
+        <div class="account-split">
+          <div>
+            <label for="import-html-university">University</label>
+            <select id="import-html-university">
+              <option value="">Loading universities…</option>
+            </select>
+          </div>
+          <div>
+            <label for="import-html-source-url">Official page URL (optional, <code>https://…edu.ph</code>)</label>
+            <input
+              id="import-html-source-url"
+              type="url"
+              maxlength="500"
+              placeholder="https://www.dlsu.edu.ph/admissions/undergraduate/degree-programs/"
+            />
+          </div>
+        </div>
 
-        <label for="import-json-text">Or paste collector JSON</label>
+        <label for="import-html-file">Upload saved webpage file (<code>.html</code>, <code>.htm</code>, or <code>.txt</code>, max 5 MB)</label>
+        <input id="import-html-file" type="file" accept=".html,.htm,.txt,text/html,text/plain" />
+
+        <label for="import-html-text">Or paste page HTML source / copied page text</label>
         <textarea
-          id="import-json-text"
+          id="import-html-text"
           rows="8"
-          placeholder='{"university_name": "De La Salle University", "campus_location": "Taft Avenue, Manila", ...}'
+          placeholder="Paste saved HTML source (Ctrl+U -> Ctrl+A -> Ctrl+C) or copied admissions page text here..."
         ></textarea>
 
         <div class="admin-form-footer">
-          <button type="button" class="button primary" data-admin-action="parse-import">
-            Parse &amp; validate snapshot
+          <button type="button" class="button primary" data-admin-action="parse-html">
+            Parse &amp; extract from HTML
           </button>
         </div>
       </div>
 
       <div id="import-preview-box"></div>
+
+      <div class="admin-history-section">
+        <span class="account-eyebrow">OFFLINE JSON SNAPSHOTS</span>
+        <h3>Import collector JSON snapshot</h3>
+        <p class="account-help">
+          You can also upload or paste an offline <code>unimatch_ph_raw_data.json</code> export to structure it with Algorithm 1 and merge it into the catalog.
+        </p>
+
+        <div class="account-form">
+          <label for="import-json-file">Upload JSON snapshot file (max 2 MB)</label>
+          <input id="import-json-file" type="file" accept=".json,application/json" />
+
+          <label for="import-json-text">Or paste collector JSON</label>
+          <textarea
+            id="import-json-text"
+            rows="6"
+            placeholder='{"university_name": "De La Salle University", "campus_location": "Taft Avenue, Manila", ...}'
+          ></textarea>
+
+          <div class="admin-form-footer">
+            <button type="button" class="button secondary" data-admin-action="parse-import">
+              Parse &amp; validate JSON snapshot
+            </button>
+          </div>
+        </div>
+      </div>
 
       <div class="admin-history-section">
         <span class="account-eyebrow">AUDIT TRAIL</span>

@@ -106,6 +106,7 @@ app.set("view engine", "ejs");
 app.set("views", path.join(ROOT, "views"));
 
 app.use(express.urlencoded({ extended: false, limit: "256kb" }));
+app.use("/api/admin/parse-html", express.json({ limit: "5mb" }));
 app.use("/api/admin/parse-import", express.json({ limit: "2mb" }));
 app.use("/api/admin/catalog", express.json({ limit: "2mb" }));
 app.use(express.json({ limit: "256kb" }));
@@ -252,7 +253,7 @@ app.use(
   "/static",
   express.static(path.join(ROOT, "public", "static"), {
     etag: true,
-    maxAge: "5m",
+    maxAge: 0,
   }),
 );
 

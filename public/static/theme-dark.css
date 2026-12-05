@@ -1464,3 +1464,132 @@
 :root[data-theme="dark"] .explain-row.not_applicable .explain-status {
   color: #b8c7b7;
 }
+
+/* Offline NLP Match Assistant -------------------------------------------- */
+:root[data-theme="dark"] .nlp-panel {
+  background: #1a2921;
+  border-color: #355242;
+}
+
+:root[data-theme="dark"] .nlp-panel > summary {
+  color: #e4f4e8;
+}
+
+:root[data-theme="dark"] .nlp-panel > summary::before {
+  color: #8fd6a8;
+}
+
+:root[data-theme="dark"] .nlp-summary-hint {
+  color: #b4d2bc;
+}
+
+:root[data-theme="dark"] .nlp-helper {
+  color: #c6d7c7;
+}
+
+:root[data-theme="dark"] .nlp-textarea {
+  background: #0d1612;
+  border-color: #3a5747;
+  color: #f1f7f1;
+}
+
+:root[data-theme="dark"] .nlp-textarea::placeholder {
+  color: #93a996;
+}
+
+:root[data-theme="dark"] .nlp-textarea:focus {
+  outline: 2px solid rgba(143, 214, 168, 0.35);
+  border-color: #74c493;
+}
+
+:root[data-theme="dark"] .nlp-example-btn {
+  background: #132019;
+  border-color: #3b5848;
+  color: #d8ecd9;
+}
+
+:root[data-theme="dark"] .nlp-example-btn:hover,
+:root[data-theme="dark"] .nlp-example-btn:focus-visible {
+  background: #20372b;
+  border-color: #5b8c70;
+  color: #f4fbf5;
+}
+
+:root[data-theme="dark"] .nlp-parse-btn {
+  background: #2f7555;
+  border-color: #418f6b;
+  color: #ffffff;
+}
+
+:root[data-theme="dark"] .nlp-parse-btn:hover,
+:root[data-theme="dark"] .nlp-parse-btn:focus-visible {
+  background: #398863;
+  border-color: #52a67f;
+}
+
+:root[data-theme="dark"] .nlp-fill-only-btn {
+  color: #aee8c2;
+}
+
+:root[data-theme="dark"] .nlp-fill-only-btn:hover,
+:root[data-theme="dark"] .nlp-fill-only-btn:focus-visible {
+  color: #daf8e4;
+}
+
+:root[data-theme="dark"] .nlp-feedback-ok {
+  background: #142c20;
+  border-color: #387252;
+  color: #e4f7ea;
+}
+
+:root[data-theme="dark"] .nlp-feedback-ok .nlp-feedback-title {
+  color: #bdf1ce;
+}
+
+:root[data-theme="dark"] .nlp-feedback-ok .nlp-entity-item strong {
+  color: #ffffff;
+}
+
+:root[data-theme="dark"] .nlp-feedback-empty {
+  background: #2d2513;
+  border-color: #6d5827;
+  color: #f8e5ac;
+}
+
+:root[data-theme="dark"] .nlp-feedback-error {
+  background: #331a18;
+  border-color: #7a3c36;
+  color: #fbd0cb;
+}
+
+:root[data-theme="dark"] .nlp-entity-trigger {
+  color: #b7d5c0;
+}
+
+:root[data-theme="dark"] .recommend-field input::placeholder {
+  color: #8fa592;
+}
+
+:root[data-theme="dark"] .weight-panel summary {
+  color: #dbe9dc;
+}
+
+:root[data-theme="dark"] .account-card code,
+:root[data-theme="dark"] .account-help code {
+  background: #1b2c23;
+  color: #c8ecd3;
+  padding: 1px 5px;
+  border-radius: 5px;
+}
+
+:root[data-theme="dark"] .account-form input[type="file"]::file-selector-button {
+  background: #21372b;
+  border: 1px solid #3c5c4a;
+  color: #e4f4e8;
+  border-radius: 7px;
+  padding: 5px 10px;
+  margin-right: 10px;
+  cursor: pointer;
+}
+
+

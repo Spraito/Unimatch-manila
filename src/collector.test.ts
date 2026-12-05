@@ -7,14 +7,23 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import {
+  COLLECTOR_USER_AGENT,
+  MAX_PAGES_PER_RUN,
+  MAX_RESPONSE_BYTES,
+  collectUniversityPolite,
   discoverOfficialSubpages,
   evaluateRobotsTxt,
   exportBaselineCatalog,
   extractHtmlEvidence,
   getCollectorConfig,
   isPrivateOrReservedIp,
+  normalizeCollectionConfig,
+  parseCollectorHtmlImport,
   parseCollectorJsonImport,
   parseProgramCandidate,
+  parseSitemapXml,
+  parseWordPressPagesJson,
+  resolveEffectiveDelaySeconds,
   validateApprovedUrl,
 } from "./collector.js";
 import { structureRecord } from "./algorithms/extraction.js";
@@ -93,7 +102,7 @@ Disallow: /admissions/private/
 Allow: /admissions/private/public-faq
 Crawl-delay: 4
 
-User-agent: UniMatchPH-ResearchBot
+User-agent: UniMatchPH-Directory
 Disallow: /restricted/
 Allow: /admissions/
 Crawl-delay: 5
@@ -419,9 +428,14 @@ test("discoverOfficialSubpages stays strictly within approved domains and priori
   assert.equal(urls.some((u) => u.endsWith(".pdf")), false);
 });
 
-test("config/universities.json configures >=2 approved official .edu.ph pages per university", () => {
+test("config/universities.json configures >=2 approved official .edu.ph pages per university and relaxed collector defaults", () => {
   const cfg = getCollectorConfig();
-  assert.equal(cfg.maxPagesPerRun, 12, "Politeness cap should be 12 pages per run");
+  assert.equal(cfg.maxPagesPerRun, 30, "Page cap should be 30 pages per run");
+  assert.equal(MAX_PAGES_PER_RUN, 30);
+  assert.equal(MAX_RESPONSE_BYTES, 5 * 1024 * 1024, "Response cap should be 5 MB");
+  assert.equal(cfg.minDelaySeconds, 0.5, "Default min delay should be 0.5s");
+  assert.equal(cfg.maxDelaySeconds, 1.5, "Default max delay should be 1.5s");
+  assert.match(COLLECTOR_USER_AGENT, /^Mozilla\/5\.0\b.*UniMatchPH-Directory\/1\.0/);
   assert.equal(cfg.targets.length, 15, "All 15 Metro Manila universities should be configured");
 
   for (const target of cfg.targets) {
@@ -499,7 +513,7 @@ test("Algorithm 1 flags cross-page disagreements on tuition, deadlines, and acad
   assert.equal(structured.application_deadlines[0].date_iso, "2026-10-15");
 });
 
-test("buildCollectorUrlQueue validates official .edu.ph domains, deduplicates URLs, and enforces the 12-page cap", async () => {
+test("buildCollectorUrlQueue validates official .edu.ph domains, deduplicates URLs, and enforces the 30-page cap", async () => {
   const { buildCollectorUrlQueue } = await import("./algorithms/collectorUrlQueue.js");
 
   const validRun = buildCollectorUrlQueue(
@@ -513,7 +527,7 @@ test("buildCollectorUrlQueue validates official .edu.ph domains, deduplicates UR
       "",
     ].join("\n"),
     ["dlsu.edu.ph"],
-    12,
+    30,
   );
   assert.equal(validRun.canRun, true);
   assert.equal(validRun.queuedUrls.length, 3);
@@ -530,19 +544,306 @@ test("buildCollectorUrlQueue validates official .edu.ph domains, deduplicates UR
       "https://www.ust.edu.ph/admissions/",
     ].join("\n"),
     ["dlsu.edu.ph"],
-    12,
+    30,
   );
   assert.equal(invalidRun.canRun, false);
   assert.equal(invalidRun.invalidLines.length, 3);
 
   const overCap = buildCollectorUrlQueue(
-    Array.from({ length: 13 }, (_, i) => `https://www.dlsu.edu.ph/page-${i}`),
+    Array.from({ length: 31 }, (_, i) => `https://www.dlsu.edu.ph/page-${i}`),
     "",
     ["dlsu.edu.ph"],
-    12,
+    30,
   );
   assert.equal(overCap.exceedsMax, true);
   assert.equal(overCap.canRun, false);
+});
+
+test("normalizeCollectionConfig uses 0.5–1.5s defaults and resolveEffectiveDelaySeconds ignores Crawl-delay above 2s", () => {
+  const defaults = normalizeCollectionConfig({});
+  assert.equal(defaults.min_delay_seconds, 0.5);
+  assert.equal(defaults.max_delay_seconds, 1.5);
+
+  assert.equal(resolveEffectiveDelaySeconds(0.5, null), 0.5);
+  assert.equal(resolveEffectiveDelaySeconds(0.5, 1.2), 1.2);
+  assert.equal(resolveEffectiveDelaySeconds(0.5, 2), 2);
+  assert.equal(resolveEffectiveDelaySeconds(0.5, 10), 0.5);
+  assert.equal(resolveEffectiveDelaySeconds(0.5, 30), 0.5);
+});
+
+test("collectUniversityPolite treats 403/5xx/unreachable robots.txt as allowed, fetches explicit URLs under wildcard disallow, and continues after single-page 403/503 errors", async () => {
+  const publicDns = (async () => [
+    { address: "202.92.128.1", family: 4 },
+  ]) as unknown as typeof import("node:dns/promises").lookup;
+  const noSleep = async () => {};
+
+  const sampleHtml = (program: string) =>
+    `<!doctype html><html><body><main><h1>Undergraduate Admissions</h1><ul><li>${program}</li></ul></main></body></html>`;
+
+  // 1. robots.txt returns 403 (must NOT fail closed) + first subpage returns 403 + second subpage succeeds
+  const robots403Fetch = (async (input: string | URL | Request) => {
+    const url = String(input);
+    if (url.endsWith("/robots.txt")) {
+      return new Response("Forbidden", { status: 403 });
+    }
+    if (url.includes("/blocked-page")) {
+      return new Response("WAF Blocked", { status: 403 });
+    }
+    if (url.includes("/programs-page")) {
+      return new Response(sampleHtml("Bachelor of Science in Computer Science"), {
+        status: 200,
+        headers: { "content-type": "text/html; charset=utf-8" },
+      });
+    }
+    return new Response("Not Found", { status: 404 });
+  }) as unknown as typeof fetch;
+
+  const res1 = await collectUniversityPolite({
+    universityId: "dlsu-manila",
+    urls: [
+      "https://www.dlsu.edu.ph/blocked-page",
+      "https://www.dlsu.edu.ph/programs-page",
+    ],
+    discoverSubpages: false,
+    deps: { fetchFn: robots403Fetch, dnsLookup: publicDns, sleepFn: noSleep },
+  });
+
+  assert.equal(res1.audit.status, "partial");
+  assert.equal(res1.audit.fetchedUrlCount, 1);
+  assert.equal(res1.audit.urls.length, 2);
+  assert.equal(res1.audit.urls[0].status, "blocked_by_site");
+  assert.equal(res1.audit.urls[0].httpStatus, 403);
+  assert.match(res1.audit.urls[0].robotsReason, /robots\.txt returned HTTP 403 \(allowed\)/i);
+  assert.equal(res1.audit.urls[1].status, "fetched");
+  assert.ok(
+    res1.draft.programs.some((p) => p.name.includes("Computer Science")),
+    "Second URL on the same host should still be fetched after a 403 on the first URL",
+  );
+
+  // 2. robots.txt has broad wildcard Disallow: / — explicit pasted official URL is still fetched and logged transparently, while discovered subpages respect robots.txt
+  const wildcardRobotsFetch = (async (input: string | URL | Request) => {
+    const url = String(input);
+    if (url.endsWith("/robots.txt")) {
+      return new Response("User-agent: *\nDisallow: /\nCrawl-delay: 15\n", {
+        status: 200,
+        headers: { "content-type": "text/plain" },
+      });
+    }
+    if (url.includes("/explicit-admissions")) {
+      return new Response(
+        `<!doctype html><html><body><main>
+          <p>Bachelor of Science in Accountancy</p>
+          <a href="/admissions/tuition-and-fees/">Tuition and Fees</a>
+        </main></body></html>`,
+        {
+          status: 200,
+          headers: { "content-type": "text/html; charset=utf-8" },
+        },
+      );
+    }
+    return new Response("Unexpected fetch", { status: 500 });
+  }) as unknown as typeof fetch;
+
+  const res2 = await collectUniversityPolite({
+    universityId: "dlsu-manila",
+    urls: ["https://www.dlsu.edu.ph/explicit-admissions"],
+    discoverSubpages: true,
+    deps: { fetchFn: wildcardRobotsFetch, dnsLookup: publicDns, sleepFn: noSleep },
+  });
+
+  assert.equal(res2.audit.fetchedUrlCount, 1);
+  assert.equal(res2.audit.urls[0].status, "fetched");
+  assert.equal(res2.audit.urls[0].robotsAllowed, false);
+  assert.match(res2.audit.urls[0].robotsReason, /Disallow: \/.*explicit official URL fetched/i);
+  assert.ok(
+    res2.draft.programs.some((p) => p.name.includes("Accountancy")),
+    "Explicit official URL should be fetched even under wildcard Disallow: /",
+  );
+  const discoveredAudit = res2.audit.urls.find((u) => u.discovered);
+  assert.ok(discoveredAudit, "Subpage should have been discovered");
+  assert.equal(discoveredAudit?.status, "blocked_by_robots");
+
+  // 3. SSRF protection still blocks private IP DNS resolution
+  const privateDns = (async () => [
+    { address: "169.254.169.254", family: 4 },
+  ]) as unknown as typeof import("node:dns/promises").lookup;
+
+  const res3 = await collectUniversityPolite({
+    universityId: "dlsu-manila",
+    urls: ["https://www.dlsu.edu.ph/programs-page"],
+    discoverSubpages: false,
+    deps: { fetchFn: robots403Fetch, dnsLookup: privateDns, sleepFn: noSleep },
+  });
+  assert.equal(res3.audit.fetchedUrlCount, 0);
+  assert.equal(res3.audit.urls[0].status, "error");
+  assert.match(res3.audit.urls[0].detail, /not a public routable address/i);
+});
+
+test("parseSitemapXml and parseWordPressPagesJson extract official .edu.ph URLs/pages and reject unapproved domains", () => {
+  const sitemapIndexXml = `<?xml version="1.0" encoding="UTF-8"?>
+    <sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+      <sitemap><loc>http://www.ust.edu.ph/page-sitemap.xml</loc></sitemap>
+      <sitemap><loc>https://www.ust.edu.ph/post-sitemap.xml</loc></sitemap>
+      <sitemap><loc>https://evil.com/page-sitemap.xml</loc></sitemap>
+    </sitemapindex>`;
+  const idxParsed = parseSitemapXml(sitemapIndexXml, "https://www.ust.edu.ph/sitemap_index.xml", ["ust.edu.ph"]);
+  assert.deepEqual(idxParsed.childSitemaps, ["https://www.ust.edu.ph/page-sitemap.xml"]);
+
+  const urlsetXml = `<?xml version="1.0" encoding="UTF-8"?>
+    <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+      <url><loc>http://www.ust.edu.ph/tuition-fees/</loc></url>
+      <url><loc>https://www.ust.edu.ph/academics/undergraduate-programs/</loc></url>
+      <url><loc>https://www.ust.edu.ph/news/campus-event-2026/</loc></url>
+      <url><loc>https://evil.com/tuition-fees/</loc></url>
+    </urlset>`;
+  const urlParsed = parseSitemapXml(urlsetXml, "https://www.ust.edu.ph/page-sitemap.xml", ["ust.edu.ph"]);
+  const urls = urlParsed.candidatePages.map((p) => p.url);
+  assert.ok(urls.includes("https://www.ust.edu.ph/tuition-fees/"));
+  assert.ok(urls.includes("https://www.ust.edu.ph/academics/undergraduate-programs/"));
+  assert.equal(urls.some((u) => u.includes("news")), false);
+  assert.equal(urls.some((u) => u.includes("evil.com")), false);
+
+  const wpPages = parseWordPressPagesJson(
+    [
+      {
+        id: 101,
+        link: "http://www.feu.edu.ph/admissions/freshmen-application/",
+        title: { rendered: "Freshmen Application" },
+        content: { rendered: "<p>Bachelor of Science in Accountancy</p>" },
+      },
+      {
+        id: 102,
+        link: "https://evil.com/admissions/",
+        title: { rendered: "Evil" },
+        content: { rendered: "<p>Bachelor of Science in Hacking</p>" },
+      },
+    ],
+    ["feu.edu.ph"],
+  );
+  assert.equal(wpPages.length, 1);
+  assert.equal(wpPages[0].url, "https://www.feu.edu.ph/admissions/freshmen-application/");
+  assert.match(wpPages[0].html, /Bachelor of Science in Accountancy/);
+});
+
+test("collectUniversityPolite pulls rich data from official WordPress REST API and XML sitemaps when discoverSubpages is enabled", async () => {
+  const publicDns = (async () => [
+    { address: "202.92.128.1", family: 4 },
+  ]) as unknown as typeof import("node:dns/promises").lookup;
+  const noSleep = async () => {};
+
+  const mockFetch = (async (input: string | URL | Request) => {
+    const url = String(input);
+    if (url.endsWith("/robots.txt")) {
+      return new Response("", { status: 404 });
+    }
+    if (url === "https://www.feu.edu.ph/admissions/freshmen-application/") {
+      return new Response("<!doctype html><html><body><main><h1>Admissions</h1></main></body></html>", {
+        status: 200,
+        headers: { "content-type": "text/html" },
+      });
+    }
+    if (url.includes("/wp-json/wp/v2/pages")) {
+      return new Response(
+        JSON.stringify([
+          {
+            id: 55,
+            link: "https://www.feu.edu.ph/academics/undergraduate-programs/",
+            title: { rendered: "Undergraduate Programs" },
+            content: {
+              rendered:
+                "<ul><li>Bachelor of Science in Nursing</li><li>Bachelor of Science in Architecture</li></ul>",
+            },
+          },
+        ]),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    if (url.endsWith("/sitemap_index.xml")) {
+      return new Response(
+        `<?xml version="1.0" encoding="UTF-8"?>
+        <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+          <url><loc>https://www.feu.edu.ph/tuition-and-other-fees/</loc></url>
+        </urlset>`,
+        { status: 200, headers: { "content-type": "application/xml" } },
+      );
+    }
+    if (url === "https://www.feu.edu.ph/tuition-and-other-fees/") {
+      return new Response(
+        "<!doctype html><html><body><main><p>Estimated tuition is PHP 54,000 - PHP 105,000 per semester.</p></main></body></html>",
+        { status: 200, headers: { "content-type": "text/html" } },
+      );
+    }
+    return new Response("Not Found", { status: 404 });
+  }) as unknown as typeof fetch;
+
+  const { draft, audit } = await collectUniversityPolite({
+    universityId: "feu-manila",
+    urls: ["https://www.feu.edu.ph/admissions/freshmen-application/"],
+    discoverSubpages: true,
+    deps: { fetchFn: mockFetch, dnsLookup: publicDns, sleepFn: noSleep },
+  });
+
+  assert.ok(draft.programs.some((p) => p.name.includes("Nursing")), "Should extract programs via WP REST API");
+  assert.ok(
+    draft.tuitionFees.some((f) => f.amountMin === 54000 && f.amountMax === 105000),
+    "Should discover and extract tuition via XML sitemap",
+  );
+  assert.ok(audit.urls.some((u) => u.sourceKind === "wp-api"));
+  assert.ok(audit.urls.some((u) => u.sourceKind === "sitemap"));
+});
+
+test("parseCollectorHtmlImport parses saved HTML and plain text safely while enforcing approved domains", () => {
+  const savedHtml = `
+    <!doctype html>
+    <html>
+      <head><script>const bad = "Bachelor of Science in XSS";</script></head>
+      <body>
+        <main>
+          <h1>DLSU Undergraduate Admissions AY 2026-2027</h1>
+          <p>Estimated tuition fee is PHP 74,000 - PHP 96,000 per trimester.</p>
+          <p>Requirement: Original Grade 12 Report Card (Form 138).</p>
+          <ul>
+            <li>Bachelor of Science in Computer Science</li>
+            <li>Bachelor of Science in Industrial Engineering</li>
+          </ul>
+        </main>
+      </body>
+    </html>`;
+
+  const res = parseCollectorHtmlImport({
+    universityId: "dlsu-manila",
+    sourceUrl: "https://www.dlsu.edu.ph/admissions/undergraduate/degree-programs/",
+    html: savedHtml,
+    fileName: "dlsu-programs.html",
+  });
+  assert.equal(res.draft.id, "dlsu-manila");
+  assert.equal(res.draft.programs.length, 2);
+  assert.equal(
+    res.draft.programs.some((p) => p.name.includes("XSS")),
+    false,
+    "Script contents must be stripped",
+  );
+  assert.ok(res.draft.tuitionFees.some((f) => f.amountMin === 74000 && f.basis === "trimester"));
+  assert.equal(res.audit.status, "completed");
+
+  // Plain text paste fallback
+  const plainRes = parseCollectorHtmlImport({
+    universityId: "lpu-manila",
+    html: "Bachelor of Science in Accountancy\nBachelor of Science in Customs Administration\nRequirement: Original Form 138 and PSA Birth Certificate.",
+  });
+  assert.equal(plainRes.draft.id, "lpu-manila");
+  assert.equal(plainRes.draft.programs.length, 2);
+
+  // Rejects non-allowlisted source URL
+  assert.throws(
+    () =>
+      parseCollectorHtmlImport({
+        universityId: "dlsu-manila",
+        sourceUrl: "https://evil.com/fake-dlsu",
+        html: "<p>Bachelor of Science in Computer Science</p>",
+      }),
+    /not in the approved official university allowlist/i,
+  );
 });
 
 test("mergeLiveAndBaselineCatalog fills legacy empty Firestore placeholders and stale notes while preserving verified or populated admin records", () => {

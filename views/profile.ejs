@@ -1,14 +1,17 @@
 <%- include('_account_header') %>
   <section class="account-intro">
     <div>
-      <span class="account-eyebrow">YOUR MATCH PROFILE</span>
+      <span class="account-eyebrow">ACCOUNT SETTINGS</span>
       <h1>Hello, <%= profile ? profile.display_name : accountName() %>.</h1>
-      <p class="account-lead">Keep your preferences current. The recommendation engine is re-run whenever you save them.</p>
+      <p class="account-lead">Manage your profile details, password, and two-factor authentication.</p>
     </div>
-    <form method="post" action="/logout" class="account-logout">
-      <input type="hidden" name="csrf_token" value="<%= csrfToken() %>" />
-      <button class="button secondary" type="submit">Log out</button>
-    </form>
+    <div class="account-intro-actions">
+      <a class="button primary" href="/explore#recommend">Open Find My Match</a>
+      <form method="post" action="/logout" class="account-logout">
+        <input type="hidden" name="csrf_token" value="<%= csrfToken() %>" />
+        <button class="button secondary" type="submit">Log out</button>
+      </form>
+    </div>
   </section>
 
   <% if (profile) { %>
@@ -103,88 +106,6 @@
         <% } %>
       </section>
 
-      <section class="account-card">
-        <span class="account-eyebrow">MATCH PREFERENCES</span>
-        <h2>What matters to you</h2>
-        <form method="post" action="/profile" class="account-form" novalidate>
-          <input type="hidden" name="csrf_token" value="<%= csrfToken() %>" />
-          <input type="hidden" name="form_name" value="preferences" />
-          <label for="pref-program">Preferred degree program</label>
-          <input id="pref-program" name="program" type="text" value="<%= preferences.program %>" maxlength="200" placeholder="e.g. Computer Science" />
-          <label for="pref-city">Preferred city</label>
-          <input id="pref-city" name="city" type="text" value="<%= preferences.city %>" maxlength="200" placeholder="e.g. Manila" />
-          <label for="pref-sector">University type</label>
-          <select id="pref-sector" name="sector">
-            <option value="" <%= !preferences.sector ? 'selected' : '' %>>No preference</option>
-            <option value="Public" <%= preferences.sector === 'Public' ? 'selected' : '' %>>Public</option>
-            <option value="Private" <%= preferences.sector === 'Private' ? 'selected' : '' %>>Private</option>
-          </select>
-          <fieldset class="account-weights">
-            <legend>Criteria weights (%)</legend>
-            <p class="account-help">Weights are normalized automatically. Missing university data is labeled Information Unavailable and excluded from the denominator rather than penalized.</p>
-            <div class="account-split account-split-three">
-              <% for (const criterion of ['program', 'location', 'sector']) { %>
-                <div>
-                  <label for="weight-<%= criterion %>"><%= criterion === 'sector' ? 'School type' : criterion.charAt(0).toUpperCase() + criterion.slice(1) %></label>
-                  <input id="weight-<%= criterion %>" name="weight_<%= criterion %>" type="number" min="0" max="100" step="1" value="<%= Math.round((preferences.weights[criterion] || 0) * 100) %>" />
-                </div>
-              <% } %>
-            </div>
-          </fieldset>
-          <button class="button primary" type="submit">Save preferences</button>
-        </form>
-      </section>
     </div>
-
-    <section class="account-results" aria-labelledby="matches-title">
-      <div class="account-section-heading">
-        <div>
-          <span class="account-eyebrow">WEIGHTED MATCHES</span>
-          <h2 id="matches-title">Your personalised recommendations</h2>
-        </div>
-        <% if (recommendations) { %>
-          <span class="account-pill"><%= recommendations.total %> scored matches</span>
-        <% } %>
-      </div>
-      <% if (recommendations) { %>
-        <p class="account-help">Grouped by university and ranked with the custom stable merge sort. Scores measure fit against your saved preferences, not admission chances.</p>
-        <div class="account-match-groups">
-          <% for (const group of recommendation_groups) { %>
-            <section class="account-match-group">
-              <header class="account-match-group-head">
-                <div>
-                  <h3><%= group.university_name %></h3>
-                  <p><%= group.campus_location || 'Campus not available' %></p>
-                </div>
-                <span class="account-pill"><%= group.items.length %> program<%= group.items.length === 1 ? '' : 's' %></span>
-              </header>
-              <ol class="account-match-list">
-                <% for (const item of group.items) { %>
-                  <li class="account-match">
-                    <div class="account-match-head">
-                      <div>
-                        <h4><%= item.program_name || 'All collected programs at this university' %></h4>
-                        <p>#<%= item.rank %> overall<% if (item.topic) { %> · <%= item.topic %><% } %></p>
-                      </div>
-                      <strong class="account-score"><%= item.score %><span>/100</span></strong>
-                    </div>
-                    <details>
-                      <summary>Why this match?</summary>
-                      <ul>
-                        <% for (const explanation of item.explanations) { %>
-                          <li><strong><%= explanation.label %>:</strong> <%= explanation.reason %> <span class="account-status"><%= explanation.status_label || explanation.status.replace(/_/g, ' ') %></span></li>
-                        <% } %>
-                      </ul>
-                    </details>
-                  </li>
-                <% } %>
-              </ol>
-            </section>
-          <% } %>
-        </div>
-      <% } else { %>
-        <p class="account-empty">Save at least one preference — program, city, or university type — to see personalised matches.</p>
-      <% } %>
-    </section>
   <% } %>
 <%- include('_account_footer') %>

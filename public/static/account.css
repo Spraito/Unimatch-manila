@@ -356,6 +356,14 @@
   color: var(--muted);
 }
 
+.account-intro-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
 .account-logout {
   flex-shrink: 0;
 }

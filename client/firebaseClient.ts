@@ -808,10 +808,14 @@ async function hydrateCloudProfilePage(user: User): Promise<void> {
 
   if (loadingNotice) loadingNotice.hidden = false;
   try {
-    const [profile, prefs, shortlist] = await Promise.all([
+    const hasMatchPrefsUi = Boolean(
+      document.getElementById("cloud-preferences-form") ||
+        document.getElementById("cloud-match-results"),
+    );
+    const [profile, shortlist, prefs] = await Promise.all([
       ensureCloudProfile(user),
-      loadCloudPreferences(user),
       loadCloudShortlist(user),
+      hasMatchPrefsUi ? loadCloudPreferences(user) : Promise.resolve(null),
     ]);
     lastKnownDisplayName = profile.displayName;
     updateHeaderLinksForCloudUser(profile.displayName);
@@ -828,37 +832,39 @@ async function hydrateCloudProfilePage(user: User): Promise<void> {
     if (nameInput) nameInput.value = profile.displayName;
     if (emailInput) emailInput.value = profile.email;
 
-    const setVal = (id: string, val: string) => {
-      const el = document.getElementById(id) as
-        | HTMLInputElement
-        | HTMLSelectElement
-        | null;
-      if (el) el.value = val;
-    };
-    setVal("cloud-pref-program", prefs.program);
-    setVal("cloud-pref-city", prefs.city);
-    setVal("cloud-pref-sector", prefs.sector);
-    setVal(
-      "cloud-pref-budget",
-      prefs.budget !== null ? String(prefs.budget) : "",
-    );
-    setVal("cloud-pref-basis", prefs.budgetBasis);
-    setVal(
-      "cloud-weight-program",
-      String(Math.round(prefs.weights.program * 100)),
-    );
-    setVal(
-      "cloud-weight-location",
-      String(Math.round(prefs.weights.location * 100)),
-    );
-    setVal(
-      "cloud-weight-budget",
-      String(Math.round(prefs.weights.budget * 100)),
-    );
-    setVal(
-      "cloud-weight-sector",
-      String(Math.round(prefs.weights.sector * 100)),
-    );
+    if (prefs) {
+      const setVal = (id: string, val: string) => {
+        const el = document.getElementById(id) as
+          | HTMLInputElement
+          | HTMLSelectElement
+          | null;
+        if (el) el.value = val;
+      };
+      setVal("cloud-pref-program", prefs.program);
+      setVal("cloud-pref-city", prefs.city);
+      setVal("cloud-pref-sector", prefs.sector);
+      setVal(
+        "cloud-pref-budget",
+        prefs.budget !== null ? String(prefs.budget) : "",
+      );
+      setVal("cloud-pref-basis", prefs.budgetBasis);
+      setVal(
+        "cloud-weight-program",
+        String(Math.round(prefs.weights.program * 100)),
+      );
+      setVal(
+        "cloud-weight-location",
+        String(Math.round(prefs.weights.location * 100)),
+      );
+      setVal(
+        "cloud-weight-budget",
+        String(Math.round(prefs.weights.budget * 100)),
+      );
+      setVal(
+        "cloud-weight-sector",
+        String(Math.round(prefs.weights.sector * 100)),
+      );
+    }
 
     const savedSummary = document.getElementById("cloud-saved-count");
     const compareSummary = document.getElementById("cloud-compare-count");
@@ -869,7 +875,9 @@ async function hydrateCloudProfilePage(user: User): Promise<void> {
 
     signedOutSection.hidden = true;
     signedInSection.hidden = false;
-    await refreshCloudRecommendations(prefs);
+    if (prefs) {
+      await refreshCloudRecommendations(prefs);
+    }
   } catch {
     showAuthFeedback(
       "Could not load your saved profile. Please check your connection and reload.",

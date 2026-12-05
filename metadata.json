@@ -1,5 +1,8 @@
 {
   "name": "UniMatch PH",
   "description": "Explore Manila colleges, compare universities, discover degree programs, and find weighted university matches with UniMatch PH.",
-  "requestFramePermissions": []
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }

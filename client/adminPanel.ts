@@ -475,7 +475,7 @@ export class AdminCatalogController {
 
   private getCollectorQueueState() {
     const target = this.getSelectedCollectorTarget();
-    const maxPages = this.collectorConfig?.maxPagesPerRun || 12;
+    const maxPages = this.collectorConfig?.maxPagesPerRun || 30;
     const checkedBoxes = Array.from(
       document.querySelectorAll<HTMLInputElement>(
         '#collector-pages-checklist input[type="checkbox"][data-collector-page-url]:checked',
@@ -619,14 +619,25 @@ export class AdminCatalogController {
         )
         .join("");
     }
+    const htmlUniSelect = document.getElementById(
+      "import-html-university",
+    ) as HTMLSelectElement | null;
+    if (htmlUniSelect && htmlUniSelect.options.length <= 1) {
+      htmlUniSelect.innerHTML = this.collectorConfig.targets
+        .map(
+          (t) =>
+            `<option value="${escapeHTML(t.universityId)}">${escapeHTML(t.name)}</option>`,
+        )
+        .join("");
+    }
     if (domainsEl) {
       domainsEl.innerHTML = this.collectorConfig.approvedDomains
         .map((d) => `<span class="admin-domain-chip">${escapeHTML(d)}</span>`)
         .join("");
     }
     if (policyEl) {
-      const maxPages = this.collectorConfig.maxPagesPerRun || 12;
-      policyEl.textContent = `Checks robots.txt first · up to ${maxPages} official pages per run · ${this.collectorConfig.minDelaySeconds}–${this.collectorConfig.maxDelaySeconds}s polite delay between requests · ${this.collectorConfig.timeoutSeconds}s timeout · stops immediately on 403/429 blocks.`;
+      const maxPages = this.collectorConfig.maxPagesPerRun || 30;
+      policyEl.textContent = `Checks official pages, WordPress REST APIs & XML sitemaps · up to ${maxPages} pages per run · ${this.collectorConfig.minDelaySeconds}–${this.collectorConfig.maxDelaySeconds}s spacing · ${this.collectorConfig.timeoutSeconds}s timeout · continues remaining URLs if one page blocks.`;
     }
     this.renderSelectedUniversityPages();
   }
@@ -1183,6 +1194,86 @@ export class AdminCatalogController {
     }
   }
 
+  private async handleParseHtmlImport(button: HTMLButtonElement): Promise<void> {
+    if (!this.isAdmin) return;
+    const uniSelect = document.getElementById(
+      "import-html-university",
+    ) as HTMLSelectElement | null;
+    const urlInput = document.getElementById(
+      "import-html-source-url",
+    ) as HTMLInputElement | null;
+    const textarea = document.getElementById(
+      "import-html-text",
+    ) as HTMLTextAreaElement | null;
+    const fileInput = document.getElementById(
+      "import-html-file",
+    ) as HTMLInputElement | null;
+
+    const universityId = uniSelect?.value.trim() || "";
+    const sourceUrl = urlInput?.value.trim() || "";
+    const html = textarea?.value || "";
+    const fileName = fileInput?.files?.[0]?.name || undefined;
+
+    if (!universityId) {
+      this.setFeedback("Select a university before parsing saved HTML.", true);
+      return;
+    }
+    if (!html.trim()) {
+      this.setFeedback(
+        "Upload a saved .html/.htm/.txt page or paste HTML / webpage text first.",
+        true,
+      );
+      return;
+    }
+    if (new Blob([html]).size > 5 * 1024 * 1024) {
+      this.setFeedback("Pasted HTML must be under 5 MB.", true);
+      return;
+    }
+
+    button.disabled = true;
+    const original = button.textContent || "Parse & extract from HTML";
+    button.textContent = "Extracting with Algorithm 1…";
+    this.setFeedback("");
+    try {
+      const headers = await this.buildAuthHeaders(true, true);
+      const resp = await fetch("/api/admin/parse-html", {
+        method: "POST",
+        credentials: "same-origin",
+        headers,
+        body: JSON.stringify({
+          universityId,
+          sourceUrl: sourceUrl || undefined,
+          html,
+          fileName,
+        }),
+      });
+      const data = (await resp.json()) as {
+        error?: string;
+        draft?: CatalogUniversityRecord;
+        audit?: CollectorAudit;
+      };
+      if (!resp.ok || !data.draft || !data.audit) {
+        throw new Error(data.error || "Could not parse the saved HTML page.");
+      }
+      this.pendingImportResult = { draft: data.draft, audit: data.audit };
+      this.renderAuditPreview(
+        "import-preview-box",
+        this.pendingImportResult,
+        "publish-import",
+        "load-import-editor",
+      );
+      this.setFeedback(data.audit.notes, false);
+    } catch (err) {
+      this.setFeedback(
+        err instanceof Error ? err.message : "Could not parse the saved HTML page.",
+        true,
+      );
+    } finally {
+      button.disabled = false;
+      button.textContent = original;
+    }
+  }
+
   private async publishCollectedOrImported(
     source: { draft: CatalogUniversityRecord; audit: CollectorAudit } | null,
     clearTarget: "collect" | "import",
@@ -1533,6 +1624,9 @@ export class AdminCatalogController {
             this.setTab("editor");
           }
           break;
+        case "parse-html":
+          void this.handleParseHtmlImport(actionBtn);
+          break;
         case "parse-import":
           void this.handleParseJsonImport(actionBtn);
           break;
@@ -1582,6 +1676,27 @@ export class AdminCatalogController {
       this.renderCatalogList();
     });
 
+    const htmlFileInput = document.getElementById(
+      "import-html-file",
+    ) as HTMLInputElement | null;
+    htmlFileInput?.addEventListener("change", async () => {
+      const file = htmlFileInput.files?.[0];
+      if (!file) return;
+      if (file.size > 5 * 1024 * 1024) {
+        this.setFeedback("Saved HTML file must be under 5 MB.", true);
+        return;
+      }
+      const text = await file.text();
+      const textarea = document.getElementById(
+        "import-html-text",
+      ) as HTMLTextAreaElement | null;
+      if (textarea) textarea.value = text;
+      this.setFeedback(
+        `Loaded "${file.name}" (${Math.max(1, Math.round(file.size / 1024))} KB). Click Parse & extract from HTML.`,
+        false,
+      );
+    });
+
     const fileInput = document.getElementById(
       "import-json-file",
     ) as HTMLInputElement | null;
@@ -1597,7 +1712,7 @@ export class AdminCatalogController {
         "import-json-text",
       ) as HTMLTextAreaElement | null;
       if (textarea) textarea.value = text;
-      this.setFeedback(`Loaded "${file.name}". Click Parse & validate snapshot.`, false);
+      this.setFeedback(`Loaded "${file.name}". Click Parse & validate JSON snapshot.`, false);
     });
 
     const editorForm = document.getElementById(

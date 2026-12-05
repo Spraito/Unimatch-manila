@@ -6,7 +6,7 @@
     <span class="account-eyebrow">STUDENT ACCOUNT</span>
     <h1>Sign in with Google</h1>
     <p class="account-lead">
-      Save your profile, match preferences, and university shortlist securely across devices and sessions.
+      Save your profile and university shortlist securely across devices and sessions.
     </p>
     <div class="account-form">
       <button
@@ -22,21 +22,24 @@
       Prefer email and password for this session? <a href="/login">Use standard login</a>.
     </p>
     <p class="account-note">
-      Your email and preferences are stored privately under your own account and are never visible to other students.
+      Your email and saved schools are stored privately under your own account and are never visible to other students.
     </p>
   </section>
 
   <div id="cloud-signed-in" hidden>
     <section class="account-intro">
       <div>
-        <span class="account-eyebrow">YOUR MATCH PROFILE</span>
+        <span class="account-eyebrow">ACCOUNT SETTINGS</span>
         <h1>Hello, <span id="cloud-greeting-name">Student</span>.</h1>
         <p class="account-lead">
-          Your preferences and saved schools stay saved to your private account across visits.
+          Manage your profile details and synced university shortlist.
         </p>
       </div>
-      <div class="account-logout">
-        <button class="button secondary" id="cloud-signout-btn" type="button">Sign out</button>
+      <div class="account-intro-actions">
+        <a class="button primary" href="/explore#recommend">Open Find My Match</a>
+        <div class="account-logout">
+          <button class="button secondary" id="cloud-signout-btn" type="button">Sign out</button>
+        </div>
       </div>
     </section>
 
@@ -72,71 +75,6 @@
           </div>
         </dl>
       </section>
-
-      <section class="account-card">
-        <span class="account-eyebrow">MATCH PREFERENCES</span>
-        <h2>What matters to you</h2>
-        <form id="cloud-preferences-form" class="account-form" novalidate>
-          <label for="cloud-pref-program">Preferred degree program</label>
-          <input
-            id="cloud-pref-program"
-            name="program"
-            type="text"
-            maxlength="200"
-            placeholder="e.g. Computer Science"
-          />
-          <label for="cloud-pref-city">Preferred city</label>
-          <input
-            id="cloud-pref-city"
-            name="city"
-            type="text"
-            maxlength="200"
-            placeholder="e.g. Manila"
-          />
-          <label for="cloud-pref-sector">University type</label>
-          <select id="cloud-pref-sector" name="sector">
-            <option value="">No preference</option>
-            <option value="Public">Public</option>
-            <option value="Private">Private</option>
-          </select>
-          <fieldset class="account-weights">
-            <legend>Criteria weights (%)</legend>
-            <p class="account-help">
-              Weights are normalized automatically. Missing university data is labeled Information Unavailable and excluded from the denominator rather than penalized.
-            </p>
-            <div class="account-split account-split-three">
-              <div>
-                <label for="cloud-weight-program">Program</label>
-                <input id="cloud-weight-program" type="number" min="0" max="100" step="1" value="55" />
-              </div>
-              <div>
-                <label for="cloud-weight-location">Location</label>
-                <input id="cloud-weight-location" type="number" min="0" max="100" step="1" value="25" />
-              </div>
-              <div>
-                <label for="cloud-weight-sector">School type</label>
-                <input id="cloud-weight-sector" type="number" min="0" max="100" step="1" value="20" />
-              </div>
-            </div>
-          </fieldset>
-          <button class="button primary" type="submit">Save preferences</button>
-        </form>
-      </section>
     </div>
-
-    <section class="account-results" aria-labelledby="cloud-matches-title">
-      <div class="account-section-heading">
-        <div>
-          <span class="account-eyebrow">WEIGHTED MATCHES</span>
-          <h2 id="cloud-matches-title">Your personalised recommendations</h2>
-        </div>
-        <span class="account-pill" id="cloud-match-count" hidden>0 scored matches</span>
-      </div>
-      <div id="cloud-match-results">
-        <p class="account-empty">
-          Save at least one preference — program, city, or university type — to see personalised matches.
-        </p>
-      </div>
-    </section>
   </div>
 <%- include('_account_footer') %>
